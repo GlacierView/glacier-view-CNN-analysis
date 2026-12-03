@@ -18,20 +18,22 @@ The tree mirrors the real data root, so point `GV_DATA_ROOT` here:
 
 ```bash
 GV_DATA_ROOT=data/sample/inference uv run glacierview infer \
-  --glims-id G007026E45991N --checkpoint GlacierView/glacierview-unet --out-dir /tmp/trient
+  --glims-id G007026E45991N --checkpoint GlacierView/glacierview-unet-v2 --out-dir /tmp/trient
 ```
 
-Expected result: `G007026E45991N: 62 scenes, 6.20 -> 5.73 km^2`. That uses the quality filter (below)
-and the current preprocessing, smoothed at `config.TIME_SMOOTHING_SIGMA` (2). Other settings:
+Expected result: `G007026E45991N: 62 scenes, 6.27 -> 5.63 km^2`. That uses the quality filter (below)
+and the current preprocessing, smoothed at `config.TIME_SMOOTHING_SIGMA` (2), with the model
+retrained on it. Other settings:
 
-| | quality filter (default) | `--no-filter` |
+| `--checkpoint`, `--preprocessing` | quality filter (default) | `--no-filter` |
 |---|---|---|
-| `--preprocessing current` (sigma 2) | 62 scenes, 6.20 → 5.73 km² | 1,733 scenes, 5.85 → 5.79 km² |
-| `--preprocessing published` (sigma 20) | 62 scenes, 6.69 → 5.91 km² | 1,733 scenes, 7.41 → 6.31 km² |
+| `glacierview-unet-v2`, `current` (sigma 2) | 62 scenes, 6.27 → 5.63 km² | 1,733 scenes, 5.27 → 4.96 km² |
+| `glacierview-unet`, `current` (sigma 2) | 62 scenes, 6.20 → 5.73 km² | 1,733 scenes, 5.85 → 5.79 km² |
+| `glacierview-unet`, `published` (sigma 20) | 62 scenes, 6.69 → 5.91 km² | 1,733 scenes, 7.41 → 6.31 km² |
 
-`published --no-filter` reproduces the published run exactly. The published checkpoint was trained on
-the published preprocessing, so until a model is retrained on the current one, `--preprocessing
-published` is the setting that matches it. The published pipeline always smooths at
+`glacierview-unet` with `published --no-filter` reproduces the published run exactly. Each checkpoint
+matches one pipeline: the published `glacierview-unet` was trained on `published`, and
+`glacierview-unet-v2` on `current`. The published pipeline always smooths at
 `config.PUBLISHED_TIME_SMOOTHING_SIGMA` (20). Inference
 skips the 15 scenes before 1 November 1984 (`config.FIRST_VALID_DATE`), when Landsat 5's blue band
 reads about 45% low.
@@ -68,6 +70,7 @@ GV_DATA_ROOT=data/sample/inference uv run glacierview infer \
 
 Comparing the model's 128×128 output to the masks gives mean Dice 0.87 with `--preprocessing
 published`, which matches the measured holdout figure (0.848 with `current` against reference-grid
-masks). **Don't read that as accuracy, though.** These are the images the model trained on,
+masks). The retrained `glacierview-unet-v2` scores 0.922 with `current`, but 90 of the 100 are in its
+training split. **Don't read that as accuracy, though.** These are the images the model trained on,
 so the score only shows the files and the pipeline work. No glacier the model has never seen is
 included. The 23 such glaciers in the inference run exist only in S3.

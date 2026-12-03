@@ -836,7 +836,7 @@ this exact pattern.
 Every entry point (`infer`, `areas`, and notebook 10's training pairs) goes through
 `glacierview.preprocess`, which has two versions, chosen by `--preprocessing`.
 
-**`current`** (the default; a model must be retrained on it):
+**`current`** (the default; `GlacierView/glacierview-unet-v2` is trained on it):
 
 1. **`rasters.reference_grid(dem_path)`** — one 30 m UTM grid per glacier, covering the DEM's extent
    (the glacier's padded bounding box), snapped to Landsat's pixel phase. Earth Engine returns each

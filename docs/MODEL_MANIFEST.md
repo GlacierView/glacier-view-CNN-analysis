@@ -6,6 +6,9 @@ Generated 2026-09-19. Records what each checkpoint is, because nothing else on d
 All of them were backed up on 2026-09-19 to `s3://segmentation-model-gv/checkpoints/` (us-east-1).
 The production checkpoint is also published, converted to safetensors, at
 <https://huggingface.co/GlacierView/glacierview-unet>. See "Published copy" below.
+A model retrained on the current preprocessing (2026-12-03) is at
+<https://huggingface.co/GlacierView/glacierview-unet-v2>. See "Retrained for `--preprocessing
+current`" at the end.
 
 ## PyTorch checkpoints
 
@@ -201,3 +204,49 @@ Ask Somansh Budhwar or Armin Schwartzman (armins@ucsd.edu).
   downloaded from the Hub as `GlacierView/glacierview-unet@v1-paper`.
 
 Load with `load_checkpoint("GlacierView/glacierview-unet")` or `UNet.from_pretrained(...)`.
+
+## Retrained for `--preprocessing current` (2026-12-03)
+
+The published checkpoint was trained on the published preprocessing. This model has the same
+architecture and channel order, retrained on the current one. Use it with `--preprocessing current`
+(the default) and the published checkpoint with `published`.
+
+- **Data:** `config.training_set_dir()` (`processed_training_data_reference_grid/`), built by
+  notebooks 09–10 on 2026-12-03. 8,787 glaciers, one low-snow scene each (2005–2018), chosen by
+  `sql/training_data_query.sql` as fixed on 2026-11-24. The paper's version of the query gave 7,174;
+  the fix keeps all of them and adds 1,613, mostly in Asia. Scene, DEM and mask share the glacier's
+  reference grid. Three blank masks are dropped, leaving 8,784: 7,905 train / 439 eval / 440 test
+  (seed 0).
+- **Recipe:** the `glacierview train` defaults (the paper's recipe, with the loop bugs fixed and no
+  `+1` rescale) plus `--epochs 50`. Best epoch **49** (eval loss 0.2156; epoch 50 rose to 0.2418).
+  Eval loss was still falling, so a longer run may help. About 4 min per epoch on an Apple M1 Pro
+  (MPS), 3.4 h in all. Code as of `71cc728`.
+- **Files:** `experiments/reference_grid_v2/` (gitignored): `model.state_dict.pt` (sha256
+  `3dba736386377bcc7b92962753ebe8ed85397c1d71370c2f088d89a70430ac65`), `run.json`, `progress.json`
+  and `train.log`.
+- **Published copy:** exported with `export_pretrained(..., preprocessing="current")` to
+  `GlacierView/glacierview-unet-v2` (**private**), commit `af4e662`. It holds `model.safetensors`
+  (sha256 `a940ce8483764d2f7611a85ff02b28fbcd23d9fc28ae3e915fbae04c778102c5`), `config.json` (with
+  `"preprocessing": "current"`), `README.md` (model card) and `training_run.json`. Verified: the Hub
+  copy's outputs are bit-identical to the state dict's, and it reproduces the Trient figures below.
+
+Glacier Dice (`trainer.score`: glacier pixels only, averaged per batch of 32, threshold 0.5) on
+`current` inputs, both models scored the same way:
+
+| Test set | n | Retrained | Published |
+|---|---|---|---|
+| Test split, glaciers neither model trained on | 72 | **0.862** (Jaccard 0.758) | 0.852 (0.742) |
+| Full test split | 440 | 0.887 (0.797) | 0.883 (0.791) |
+| 100 committed sample glaciers | 100 | 0.922 (0.856) | 0.845 (0.733) |
+
+Only the first row compares like with like. 368 of the 440 test glaciers were in the published
+checkpoint's training set. 90 of the 100 sample glaciers are in the retrained model's train split, and
+all 100 were in the published one's. The sample masks are rasterised on the reference grid; the
+published checkpoint's 0.845 there agrees with the 0.848 recorded in `.agents/context/state.md`.
+
+Trient on the committed sample, `--preprocessing current` (sigma 2):
+
+| | quality filter (62 scenes) | `--no-filter` (1,733 scenes) |
+|---|---|---|
+| Retrained | 6.27 → 5.63 km² | 5.27 → 4.96 km² |
+| Published | 6.20 → 5.73 km² | 5.85 → 5.79 km² |

@@ -45,7 +45,10 @@ needs the same names injected first. Consequences:
 - Converting to a `state_dict` is what makes these portable. The production checkpoint has been
   converted and uploaded as safetensors to `GlacierView/glacierview-unet` on Hugging Face;
   `load_checkpoint` accepts that repo id (optionally `@v1-paper`) as well as a file path. The repo is
-  private: loading needs `hf auth login` or `HF_TOKEN`.
+  private: loading needs `hf auth login` or `HF_TOKEN`. The model retrained for
+  `--preprocessing current` is `GlacierView/glacierview-unet-v2` (same contract; its `config.json` adds
+  `"preprocessing": "current"`). `load_checkpoint` also reads the `model.state_dict.pt` that
+  `glacierview train` writes.
 
 ### Other invariants
 
@@ -60,10 +63,11 @@ needs the same names injected first. Consequences:
   `swir=ch4`) then *prepended*, NDSI first and NDWI second — so NDWI lands at index 0
   (`preprocess.add_spectral_indices`). The published checkpoint was trained with
   `(a - b + eps) / (a + b + eps)` (`legacy=True`); the current pipeline uses `(a - b) / (a + b + eps)`.
-- **The published checkpoint's inputs are reproduced only by `--preprocessing published`.** The
-  default, `current`, changes scaling, grid, fill handling and the index formula, so it needs a model
-  retrained on a set rebuilt with notebooks 09–10. With the published checkpoint it scores Dice 0.848
-  on the 100 sample glaciers, against 0.870 with `published`.
+- **Each model has its own pipeline.** The published checkpoint's inputs are reproduced only by
+  `--preprocessing published`. The default, `current`, changes scaling, grid, fill handling and the
+  index formula; on it the published checkpoint scores Dice 0.848 on the 100 sample glaciers, against
+  0.870 with `published`. `GlacierView/glacierview-unet-v2`, retrained 2026-12-03 on a set rebuilt with
+  notebooks 09–10, is the model for `current` (below).
 
 ### Two checkpoints exist
 
@@ -76,6 +80,16 @@ needs the same names injected first. Consequences:
 experiments (`bl_gr_re_ni_sw_th_de_v{0,1,2}.h5`, `re_ni_sw_de_v1.h5`, …). All of it is backed up to
 `s3://segmentation-model-gv/checkpoints/`, with a `MANIFEST.md` recording channel counts, SHA-256s
 and the training recipe. Bucket versioning there is still disabled, so an overwrite is unrecoverable.
+
+### Retrained for `current` (2026-12-03)
+
+`glacierview train --epochs 50` on the 8,787-pair reference-grid set (`config.training_set_dir()`),
+chosen by the fixed `sql/training_data_query.sql`. Best epoch 49 of 50, with eval loss still falling.
+Weights: `experiments/reference_grid_v2/model.state_dict.pt` locally (gitignored), and
+`GlacierView/glacierview-unet-v2` on Hugging Face (private, commit `af4e662`) with a model card. Glacier Dice on
+`current` inputs, against the published checkpoint on the same inputs: 0.862 vs 0.852 on the 72 test
+images neither model trained on, and 0.887 vs 0.883 on the full 440-image test split. Details in
+`docs/MODEL_MANIFEST.md`.
 
 ### Training recipe: the paper's description vs the `glacierview train` defaults
 

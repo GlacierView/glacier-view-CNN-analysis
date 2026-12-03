@@ -31,7 +31,7 @@ Bucket inventory and the Athena catalog: `.agents/references/aws.md`.
 script. Two pipelines exist (`--preprocessing current|published`); the module docstring of
 `preprocess` lays out both.
 
-- **current** (default; a model must be retrained on it). Each glacier gets one
+- **current** (default; `GlacierView/glacierview-unet-v2` is trained on it). Each glacier gets one
   `rasters.reference_grid`: 30 m UTM over the DEM's extent, in the zone of its centre. Every scene,
   the DEM and the training mask are resampled onto it, because Earth Engine returns scenes in
   whichever UTM zone their path/row uses (Trient arrives on two grids 128 m apart) and the DEM in

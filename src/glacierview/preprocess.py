@@ -4,7 +4,7 @@ Both inference entry points (``glacierview infer`` and ``glacierview areas``)
 and the training-set build share this module. A change here therefore affects
 all three equally, and that is the point. There are two pipelines:
 
-**current** (the default; a model must be retrained on it):
+**current** (the default; ``GlacierView/glacierview-unet-v2`` is trained on it):
 
     per glacier: one reference grid, from the DEM's extent
     per scene:   read the six bands onto the grid, fill -> NaN

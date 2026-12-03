@@ -9,6 +9,14 @@ Checked by diffing local inventories against the buckets.
   `config.published_training_set_dir()`: what the published checkpoint was trained on, built by the
   published preprocessing. `glacierview train` no longer reads it by default (see "Preprocessing
   rebuilt" below); pass it as `--data-dir` with `--normalize` to reproduce published training.
+- Current training data (built 2026-12-03) — `masks_reference_grid/` (17,946 masks, notebook 09) and
+  `processed_training_data_reference_grid/` (8,787 images + 8,787 masks, notebook 10), the default
+  `glacierview train --data-dir`. Built from `filtered_training_data_summer_months.csv`, re-run in
+  Athena on 2026-12-03 with the fixed `sql/training_data_query.sql`: 8,787 rows, every one of the
+  published 7,174 plus 1,613 more (the result is also in
+  `s3://glacier-view-athena-output-us-west-1/claude-runs/training_data_query/`). The 7,174-row list
+  the published checkpoint was trained on is kept beside it as
+  `filtered_training_data_summer_months_published.csv`.
 - Raw training data — 18,093 glacier dirs of imagery and DEMs under
   `localized_time_series_for_training_c02_t1_l2/`, plus `masks_staging_2/`. That is 148 glaciers *more*
   than `raw-training-images-t1-l2-sr` holds (see "unbacked" below).
@@ -57,14 +65,15 @@ Checked by diffing local inventories against the buckets.
 - ~~The DEM is preprocessed in a different order in training and inference~~ — fixed 2026-11-02 for
   the current pipeline: `preprocess.prepare_dem` is shared. `--preprocessing published` keeps the
   old orders.
-- **Some training pairs on disk come from older masks.** `masks_staging_2/` has 17,946 masks, the
-  training set 8,902; e.g. `G079924E35890N`'s pair differs from a rebuild. Rerunning notebooks 09–10
-  will change some pairs.
+- ~~Some training pairs on disk come from older masks~~ — moot since 2026-12-03: the current set was
+  rebuilt from scratch by notebooks 09–10, on the reference grid. The published set still has them
+  (e.g. `G079924E35890N`'s pair differs from a rebuild), and `masks_staging_2/` is untouched.
 - **Time smoothing** is `config.TIME_SMOOTHING_SIGMA` = 2 frames for `current`, down from 20.
   `gif_smoothing.ipynb` shows that sigma 20 flattens the seasonal cycle. `published` always uses
   `config.PUBLISHED_TIME_SMOOTHING_SIGMA` = 20.
-- **Preprocessing rebuilt (2026-11-02); the published checkpoint needs `--preprocessing published`
-  until a model is retrained.** `glacierview.preprocess` now has two pipelines. `current` is the
+- **Preprocessing rebuilt (2026-11-02), and a model retrained for it (2026-12-03).** The published
+  checkpoint needs `--preprocessing published`; `GlacierView/glacierview-unet-v2` is the model for
+  `current`. `glacierview.preprocess` now has two pipelines. `current` is the
   default for `infer`, `areas` and notebook 10's training pairs; `published` reproduces exactly what
   the published checkpoint saw (verified: identical Trient areas with `--no-filter`, Dice 0.870 on the 100 sample
   glaciers). What `current` fixes:
@@ -95,17 +104,25 @@ Checked by diffing local inventories against the buckets.
     relying on the native order matching; index positions derive from `COMMON_BANDS`; resizes set
     `antialias=True` explicitly.
   
-  **What it costs until retraining.** The published checkpoint on `current` inputs scores Dice 0.848
+  **What it cost before retraining.** The published checkpoint on `current` inputs scores Dice 0.848
   on the 100 sample glaciers (against masks rasterised on the reference grid), the same as
   cut-offs-only scaling gave (L5 0.873→0.855, L7 0.827→0.811, L8 0.883→0.840 for that change), so
   the grid alignment didn't cost it anything. On all 1,733 Trient scenes, the series reads
   5.85 → 5.79 km² (`current`, sigma 2) instead of 7.41 → 6.31 km² (`published`, sigma 20). The
-  table of settings is in `data/sample/inference/README.md`. To retrain:
+  table of settings is in `data/sample/inference/README.md`. The retrain (2026-12-03) took these
+  steps:
   1. Rebuild masks with notebook 09. They now go to `config.masks_dir()` (`masks_reference_grid/`);
      the old ones in `masks_staging_2/` have no S3 copy and are untouched.
   2. Rebuild pairs with notebook 10, into `config.training_set_dir()`
      (`processed_training_data_reference_grid/`).
   3. Run `glacierview train`. `build_training_pair` refuses an old scene-grid mask.
+
+  **The retrained model** (`glacierview train --epochs 50`: best epoch 49, about 4 min per epoch on
+  an M1 Pro) is `GlacierView/glacierview-unet-v2`. On `current` inputs its glacier Dice is 0.862,
+  against the published checkpoint's 0.852, on the 72 test images neither model trained on. On
+  Trient it reads 6.27 → 5.63 km² (62 scenes) and 5.27 → 4.96 km² (all 1,733). The inference
+  glaciers stay in its training set, by decision: accuracy on them is in-sample. Details in
+  `docs/MODEL_MANIFEST.md`.
 - **Display:** `scene_viewer.ipynb` gives a saturated visible band the brightest unsaturated
   visible band's value, since snow is near-neutral in the visible; otherwise saturated blue tints
   snow pink.
@@ -194,3 +211,7 @@ filters, so five regions appear in the output.
   `net_new_glims_ids_for_segmentation.csv`. The buckets hold only the four crawled table CSVs.
 - `src/glims/data/glims_db_20210914/` — the source GLIMS inventory. Only the derived
   `glims_18k.parquet` is in S3.
+- The current training data (above) and `filtered_training_data_summer_months_published.csv`.
+  The data rebuilds from the raw training data with notebooks 09–10.
+- The retrained model's state dict and logs, `experiments/reference_grid_v2/`. The same weights are
+  on Hugging Face as `GlacierView/glacierview-unet-v2`.

@@ -9,7 +9,7 @@ the whole landing zone.
 
 ```bash
 uv run glacierview infer --glims-id G007026E45991N \
-  --checkpoint src/segmentation/unet_summer_model_unfrozen_100
+  --checkpoint GlacierView/glacierview-unet-v2
 ```
 
 Writes a GIF and an area plot under the output directory. Use
@@ -18,9 +18,10 @@ resolved, and flags what is missing.
 
 Two options matter for what the numbers mean:
 
-- `--preprocessing current|published` (default `current`). The published checkpoint
-  was trained on `published`; `current` puts every scene on one grid, masks fill and
-  scales to fixed cut-offs, and needs a retrained model. See `glacierview.preprocess`.
+- `--preprocessing current|published` (default `current`). Match it to the checkpoint:
+  `GlacierView/glacierview-unet-v2` was trained on `current`, which puts every scene on one
+  grid, masks fill and scales to fixed cut-offs; the published `GlacierView/glacierview-unet`
+  (and its local pickle) was trained on `published`. See `glacierview.preprocess`.
 - The quality filter: only scenes in `config.filtered_inference_path()` are used when
   that CSV exists. `--filter-csv <path>` picks another; `--no-filter` uses everything
   on disk. The log says which applied.
@@ -77,13 +78,13 @@ Trient needs no download: every scene and its DEM are committed under
 
 ```bash
 GV_DATA_ROOT=data/sample/inference uv run glacierview infer --glims-id G007026E45991N \
-  --checkpoint GlacierView/glacierview-unet --out-dir /tmp/trient
+  --checkpoint GlacierView/glacierview-unet-v2 --out-dir /tmp/trient
 ```
 
-Expect `62 scenes, 6.20 -> 5.73 km^2`: the sample carries its own quality-filter CSV, which is applied
+Expect `62 scenes, 6.27 -> 5.63 km^2`: the sample carries its own quality-filter CSV, which is applied
 automatically. With `--no-filter` the run uses all 1,733 scenes (15 before `config.FIRST_VALID_DATE`
-are skipped). `--preprocessing published --no-filter` reproduces the published `7.41 -> 6.31 km^2`
-exactly. The full table is in `data/sample/inference/README.md`. Always pass `--out-dir` here. The same root holds one
+are skipped). `--checkpoint GlacierView/glacierview-unet --preprocessing published --no-filter`
+reproduces the published `7.41 -> 6.31 km^2` exactly. The full table is in `data/sample/inference/README.md`. Always pass `--out-dir` here. The same root holds one
 training scene, DEM and GLIMS mask for 100 more glaciers (`data/sample/inference/glaciers.csv`).
 They're training images, so scoring against the masks checks plumbing, not accuracy.
 

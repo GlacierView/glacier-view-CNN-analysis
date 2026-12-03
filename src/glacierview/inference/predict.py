@@ -12,8 +12,8 @@ Order of operations, as in the published method:
     -> derive NDSI/NDWI -> model -> resize back -> count pixels
 
 `glacierview.preprocess` describes the two preprocessing pipelines.
-"current" is the default and needs a model trained on it. "published" feeds
-the published checkpoint what it was trained on.
+"current" is the default, and ``GlacierView/glacierview-unet-v2`` was trained
+on it. "published" feeds the published checkpoint what it was trained on.
 """
 
 from __future__ import annotations

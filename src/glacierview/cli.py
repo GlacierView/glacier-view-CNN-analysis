@@ -296,8 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
     inference.add_argument("--no-gif", action="store_true")
     inference.add_argument(
         "--preprocessing", choices=PREPROCESSING_CHOICES, default="current",
-        help="current (default; needs a model trained on it) or published "
-             "(what the published checkpoint was trained on)",
+        help="current (default; for GlacierView/glacierview-unet-v2) or published "
+             "(for the published checkpoint, GlacierView/glacierview-unet)",
     )
     filtering = inference.add_mutually_exclusive_group()
     filtering.add_argument(
@@ -331,8 +331,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--checkpoint", required=True, help=CHECKPOINT_HELP)
     p.add_argument(
         "--preprocessing", choices=PREPROCESSING_CHOICES, default="current",
-        help="current (default; needs a model trained on it) or published "
-             "(what the published checkpoint was trained on)",
+        help="current (default; for GlacierView/glacierview-unet-v2) or published "
+             "(for the published checkpoint, GlacierView/glacierview-unet)",
     )
     p.add_argument("--batch-size", type=int, default=25, help="glaciers per download")
     p.add_argument("--workers", type=int, default=16, help="parallel glacier downloads")

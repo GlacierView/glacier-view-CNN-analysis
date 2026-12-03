@@ -27,6 +27,8 @@ src/segmentation/**/model
 src/segmentation/**/model.[!m]*
 .idea/
 src/segmentation/training/src/experiments/
+# `glacierview train --out-dir experiments/<run>` (the CLI's default) writes weights here.
+/experiments/
 src/segmentation/training/src/test_clean.csv
 src/segmentation/training/src/train_clean.csv
 *.png

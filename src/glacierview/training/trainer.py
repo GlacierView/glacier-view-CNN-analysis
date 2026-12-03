@@ -15,6 +15,7 @@ see git history. New runs should use this.
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -173,6 +174,9 @@ def fit(
         if eval_loss < best_loss:
             best_loss, result.best_epoch = eval_loss, epoch
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            # Written as it improves, so a run that dies partway keeps its best epoch.
+            torch.save(best_state, out_dir / "model.state_dict.pt")
+        (out_dir / "progress.json").write_text(json.dumps(asdict(result), indent=2))
 
     if best_state is not None:
         model.load_state_dict(best_state)

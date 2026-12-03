@@ -221,7 +221,7 @@ def compose(
             f"{title} — {year}",
             fontsize=13, fontweight="bold", y=0.995,
         )
-        for (_, rows), ax_row in zip(glaciers.groupby("row", sort=True), axes):
+        for (_, rows), ax_row in zip(glaciers.groupby("row", sort=True), axes, strict=False):
             for col, ax in enumerate(ax_row):
                 ax.set_xticks([])
                 ax.set_yticks([])
@@ -252,7 +252,7 @@ def compose(
 def _draw_cell(ax, glacier: pd.Series, data: dict, year: int) -> None:
     title = f"{glacier['place']}\n{glacier['glims_id']}"
     if pd.notna(glacier["change"]):
-        title += f"  {glacier['change']:+.0%} ({glacier['from']:.0f}–{glacier['to']:.0f})"
+        title += f"  {glacier['change']:+.0%} ({glacier['from']:.0f}–{glacier['to']:.0f})"  # noqa: RUF001 (en dash in a year range)
     ax.set_title(title, fontsize=8)
     shown = np.flatnonzero(data["years"] <= year)
     if not shown.size:

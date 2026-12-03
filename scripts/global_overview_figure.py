@@ -33,12 +33,12 @@ import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import region_gif_figure as rgf
 from matplotlib.lines import Line2D
 from matplotlib.patches import ConnectionPatch
 from pyproj import Transformer
 
-import region_gif_figure as rgf
-from glacierview import config, glims
+from glacierview import glims
 from glacierview.log import configure, get_logger
 
 logger = get_logger("global_overview_figure")
@@ -54,7 +54,9 @@ DPI = 300
 
 #: Region -> colour; the first five slots of the dataviz skill's validated
 #: categorical palette, in `rgf.REGIONS` order.
-COLOURS = dict(zip(rgf.REGIONS, ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]))
+COLOURS = dict(
+    zip(rgf.REGIONS, ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"], strict=False)
+)
 OUTLINE = "#00e5ff"  # the mask colour of the GIFs
 LAND_COLOUR = "#e4e2dc"
 TEXT = "#1f1f1e"
@@ -107,7 +109,7 @@ def highlighted_glaciers() -> pd.DataFrame:
     ]
     picked = candidates.sort_values("change").groupby("region").head(1).reset_index()
     picked["place"] = picked["place"].str.replace("Caucausus", "Caucasus")
-    lon, lat = zip(*(_glims_lonlat(g) for g in picked["glims_id"]))
+    lon, lat = zip(*(_glims_lonlat(g) for g in picked["glims_id"]), strict=False)
     picked["x"], picked["y"] = Transformer.from_crs(
         "EPSG:4326", CRS, always_xy=True
     ).transform(lon, lat)
@@ -211,7 +213,7 @@ def draw_pair(fig, rect, region: str, row: pd.Series, data: dict) -> dict:
     top = bottom + height
     panel_top = top - TITLE_IN / fig_h
     panel_bottom = panel_top - panel_h / fig_h
-    for i, w in zip((before, after), panel_w):
+    for i, w in zip((before, after), panel_w, strict=False):
         ax = fig.add_axes((x, panel_bottom, w / fig_w, panel_h / fig_h))
         _draw_panel(ax, region, data, i, outline_of=before if i == after else None)
         x += (w + GAP_IN) / fig_w
@@ -220,7 +222,7 @@ def draw_pair(fig, rect, region: str, row: pd.Series, data: dict) -> dict:
     fig.text(centre, top, f"{rgf.REGIONS[region]} · {row['place']}",
              ha="center", va="top", fontsize=7.5, fontweight="bold", color=TEXT)
     fig.text(centre, top - 0.14 / fig_h,
-             f"{row['glims_id']}   {row['change']:+.0%} ({row['from']:.0f}–{row['to']:.0f})",
+             f"{row['glims_id']}   {row['change']:+.0%} ({row['from']:.0f}–{row['to']:.0f})",  # noqa: RUF001 (en dash in a year range)
              ha="center", va="top", fontsize=6.5, color=MUTED)
     return {
         "left": centre - total_w / 2,
@@ -291,7 +293,7 @@ def stacked(points, picked, panels, land, out_stem) -> None:
         (bottom, 0.02, [0.17, 0.55]),
     )
     for regions, y, lefts in rows:
-        for region, left in zip(regions, lefts):
+        for region, left in zip(regions, lefts, strict=False):
             row = picked.loc[region]
             box = draw_pair(fig, (left, y, 0.31, 0.27), region, row, panels[region])
             anchor_y = box["bottom"] - 0.005 if y > 0.5 else box["top"] + 0.005

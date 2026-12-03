@@ -15,7 +15,7 @@ is why callers no longer need to import the classes for their side effect.
 The published weights are a safetensors state dict on the Hugging Face Hub
 (`HF_REPO_ID`), which carries no class references and no
 arbitrary-code-execution risk. `load_checkpoint` takes either form;
-`export_pretrained` turns a pickled checkpoint into the published one.
+`export_pretrained` turns a local checkpoint into the published form.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ def load_checkpoint(path: str | Path, device: torch.device | str = "cpu") -> UNe
     ``path`` is one of:
 
     * a pickled-module checkpoint file (the original format);
+    * a state-dict file, as `glacierview train` and `save_state_dict` write;
     * a directory written by `export_pretrained` / ``save_pretrained``;
     * a Hugging Face repo id such as ``GlacierView/glacierview-unet``, optionally
       pinned to a tag or commit as ``GlacierView/glacierview-unet@v1-paper``.
@@ -71,6 +72,12 @@ def load_checkpoint(path: str | Path, device: torch.device | str = "cpu") -> UNe
         )
     _inject_legacy_names()
     model = torch.load(path, map_location=device, weights_only=False)
+    if isinstance(model, dict):
+        # Weights only: build the architecture without downloading the
+        # ImageNet encoder it is about to overwrite.
+        state = model
+        model = UNet(n_class=2, pretrained_encoder=False)
+        model.load_state_dict(state, strict=True)
     model.to(device).eval()
 
     channels = model.resnet[0].weight.shape[1]
@@ -110,16 +117,27 @@ MODEL_CONTRACT = {
 }
 
 
-def export_pretrained(checkpoint: str | Path, out_dir: str | Path) -> Path:
-    """Convert a pickled checkpoint to the published safetensors format.
+def export_pretrained(
+    checkpoint: str | Path, out_dir: str | Path, preprocessing: str | None = None
+) -> Path:
+    """Convert a local checkpoint to the published safetensors format.
 
-    Writes ``model.safetensors`` and ``config.json`` into ``out_dir``.
+    ``checkpoint`` is a pickled checkpoint or a state-dict file (anything
+    `load_checkpoint` reads from disk). Writes ``model.safetensors`` and
+    ``config.json`` into ``out_dir``.
+
+    ``preprocessing`` records the pipeline the weights were trained on
+    (``"current"`` or ``"published"``, as ``--preprocessing`` takes), so the
+    config says which one to run them with. The published export predates it
+    and has no such key; it needs ``published``.
     """
-    pickled = load_checkpoint(checkpoint)
-    model = UNet(n_class=getattr(pickled, "n_class", 2), pretrained_encoder=False)
-    model.load_state_dict(pickled.state_dict(), strict=True)
+    loaded = load_checkpoint(checkpoint)
+    model = UNet(n_class=getattr(loaded, "n_class", 2), pretrained_encoder=False)
+    model.load_state_dict(loaded.state_dict(), strict=True)
     config = {"n_class": model.n_class, "freeze_encoder": True,
               "pretrained_encoder": False, **MODEL_CONTRACT}
+    if preprocessing is not None:
+        config["preprocessing"] = preprocessing
     model.save_pretrained(out_dir, config=config)
     logger.info("exported %s to %s", Path(checkpoint).name, out_dir)
     return Path(out_dir)

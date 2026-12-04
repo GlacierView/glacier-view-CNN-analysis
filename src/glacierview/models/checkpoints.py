@@ -127,7 +127,7 @@ def export_pretrained(
     ``config.json`` into ``out_dir``.
 
     ``preprocessing`` records the pipeline the weights were trained on
-    (``"current"`` or ``"published"``, as ``--preprocessing`` takes), so the
+    (``"current"``, ``"published"`` or ``"tiles"``, as ``--preprocessing`` takes), so the
     config says which one to run them with. The published export predates it
     and has no such key; it needs ``published``.
     """

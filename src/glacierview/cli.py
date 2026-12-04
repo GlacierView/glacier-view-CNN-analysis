@@ -25,7 +25,7 @@ logger = get_logger(__name__)
 
 #: Mirrors `glacierview.preprocess.PREPROCESSING`; kept here so that parsing
 #: arguments doesn't import torch.
-PREPROCESSING_CHOICES = ("current", "published")
+PREPROCESSING_CHOICES = ("current", "published", "tiles")
 CHECKPOINT_HELP = (
     "a checkpoint file, an exported directory, or a Hugging Face repo id "
     "(e.g. GlacierView/glacierview-unet, or ...@v1-paper to pin a version)"
@@ -123,13 +123,13 @@ def cmd_infer(args) -> int:
             file_names=result["file_names"],
             ground_truth=(render.ground_truth_mask(
                 args.glims_id, config.dem_path(args.glims_id, args.data_label))
-                if args.preprocessing == "current" else None),
+                if args.preprocessing != "published" else None),
             areas=result["areas"]["binary"],
             missing=result["missing"],
             scenes_dir=predict_mod.scene_source(args.glims_id, args.data_label,
                                                 args.preprocessing),
             grid=(raster_io.reference_grid(config.dem_path(args.glims_id, args.data_label))
-                  if args.preprocessing == "current" else None),
+                  if args.preprocessing != "published" else None),
         )
 
     areas = result["areas"]["binary"]
@@ -227,9 +227,16 @@ def cmd_areas_s3(args) -> int:
 def cmd_train(args) -> int:
     """Train the segmentation model."""
     from glacierview.models import save_state_dict
-    from glacierview.training import GlacierDataset, TrainConfig, build_manifest, fit
+    from glacierview.training import (
+        GlacierDataset,
+        TileDataset,
+        TrainConfig,
+        build_manifest,
+        fit,
+    )
 
-    data_dir = Path(args.data_dir) if args.data_dir else config.training_set_dir()
+    default_dir = config.native_training_set_dir() if args.tiles else config.training_set_dir()
+    data_dir = Path(args.data_dir) if args.data_dir else default_dir
     cfg = TrainConfig(
         epochs=args.epochs,
         learning_rate=args.lr,
@@ -241,6 +248,7 @@ def cmd_train(args) -> int:
         num_workers=args.num_workers,
         normalize=args.normalize,
         init_weights=args.init_weights,
+        tiles=args.tiles,
     )
     if args.resume and args.init_weights:
         raise SystemExit("--resume continues from the run's own last.pt; drop --init-weights")
@@ -254,11 +262,20 @@ def cmd_train(args) -> int:
     eval_df, test_df = holdout[:half], holdout[half:]
     logger.info("%d train / %d eval / %d test", len(train_df), len(eval_df), len(test_df))
 
-    datasets = (
-        GlacierDataset(train_df, data_dir, augment=cfg.augment, normalize=cfg.normalize),
-        GlacierDataset(eval_df, data_dir, augment=False, normalize=cfg.normalize),
-        GlacierDataset(test_df, data_dir, augment=False, normalize=cfg.normalize),
-    )
+    if cfg.tiles:
+        if cfg.normalize:
+            raise SystemExit("--tiles takes the current pipeline's scaling; drop --normalize")
+        datasets = (
+            TileDataset(train_df, data_dir, augment=cfg.augment, random_crop=True),
+            TileDataset(eval_df, data_dir, random_crop=False),
+            TileDataset(test_df, data_dir, random_crop=False),
+        )
+    else:
+        datasets = (
+            GlacierDataset(train_df, data_dir, augment=cfg.augment, normalize=cfg.normalize),
+            GlacierDataset(eval_df, data_dir, augment=False, normalize=cfg.normalize),
+            GlacierDataset(test_df, data_dir, augment=False, normalize=cfg.normalize),
+        )
 
     out_dir = Path(args.out_dir)
     model, result = fit(*datasets, cfg=cfg, device=_device(args.device), out_dir=out_dir,
@@ -361,6 +378,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--init-weights",
         help="start from these weights (a checkpoint file or Hugging Face repo id) "
              "instead of the ImageNet encoder; the optimizer starts fresh",
+    )
+    p.add_argument(
+        "--tiles", action="store_true",
+        help="train the tile model: 128x128 crops of 30 m pairs "
+             "(default --data-dir: config.native_training_set_dir())",
     )
     p.add_argument(
         "--resume", action="store_true",

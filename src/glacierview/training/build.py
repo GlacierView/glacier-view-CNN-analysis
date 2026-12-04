@@ -40,7 +40,7 @@ def rasterize_outline(
 
 
 def build_training_pair(
-    scene_path: Path, dem_path: Path, mask_path: Path
+    scene_path: Path, dem_path: Path, mask_path: Path, native: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     """One model-ready image and its label, preprocessed exactly as at inference.
 
@@ -49,9 +49,13 @@ def build_training_pair(
     fills missing pixels from neighbouring dates, but a training pair is a single
     date, so whatever is missing takes the scene's mean (`fill_missing`).
 
+    ``native=True`` keeps the reference grid's 30 m pixels instead of resizing
+    to 128x128, for the tile model (`glacierview.tiles`).
+
     Returns:
-        image: (1, 128, 128, 7) float32: the six `COMMON_BANDS`, then the DEM.
-        label: (128, 128, 1).
+        image: (1, 128, 128, 7) float32: the six `COMMON_BANDS`, then the DEM;
+            (1, H, W, 7) with ``native``.
+        label: (128, 128, 1); (H, W, 1) uint8 with ``native``.
 
     Raises:
         ValueError: if the mask isn't on the reference grid. Masks from before
@@ -59,8 +63,9 @@ def build_training_pair(
             notebook 09.
     """
     grid = raster_io.reference_grid(dem_path)
-    scene = prepare_scene(scene_path, grid)
-    dem = prepare_dem(dem_path, grid)
+    dim = None if native else config.MODEL_INPUT_DIM
+    scene = prepare_scene(scene_path, grid, dim)
+    dem = prepare_dem(dem_path, grid, dim)
     image = fill_missing(np.concatenate((scene, dem), axis=2)[np.newaxis])
 
     label = np.array(Image.open(mask_path))
@@ -69,5 +74,7 @@ def build_training_pair(
             f"{mask_path} is {label.shape}, but the reference grid is {grid.shape}; "
             f"it predates the grid. Rebuild the masks with notebook 09."
         )
+    if native:
+        return image, label[..., np.newaxis].astype(np.uint8)
     label = resize_rasters({"mask": label[..., np.newaxis]}, config.MODEL_INPUT_DIM)["mask"]
     return image, label

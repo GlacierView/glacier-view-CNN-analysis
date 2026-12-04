@@ -209,6 +209,15 @@ def training_set_dir() -> Path:
     return training_data_dir() / "processed_training_data_reference_grid"
 
 
+def native_training_set_dir() -> Path:
+    """The training set at 30 m, for the tile model: ``images/`` and ``masks/`` (notebook 10).
+
+    Each pair keeps its glacier's whole reference grid, unresized.
+    `glacierview train --tiles` takes random 128x128 crops of it.
+    """
+    return training_data_dir() / "processed_training_data_native"
+
+
 def published_masks_dir() -> Path:
     """The published pipeline's masks, each drawn on one scene's grid.
 

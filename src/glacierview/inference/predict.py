@@ -28,7 +28,7 @@ import torchvision
 from skimage.filters import gaussian
 from torch.utils.data import DataLoader, TensorDataset
 
-from glacierview import config
+from glacierview import config, tiles
 from glacierview.log import get_logger
 from glacierview.models import IN_CHANNELS
 from glacierview.preprocess import (
@@ -65,8 +65,8 @@ def dates_from_filenames(file_names: list[str]) -> list[datetime]:
 def scene_source(glims_id: str, data_label: str | None = None,
                  preprocessing: str = "current") -> Path:
     """Where a glacier's scenes are read from: its cube if it has one and the
-    pipeline is "current" (`config.scene_source`), else its scene folder."""
-    if preprocessing == "current":
+    pipeline is "current" or "tiles" (`config.scene_source`), else its scene folder."""
+    if preprocessing in ("current", "tiles"):
         return config.scene_source(glims_id, data_label)
     return config.glacier_dir(glims_id, data_label)
 
@@ -82,7 +82,8 @@ def read_stack(
     Returns the stack, the source filenames in date order, and the (height,
     width) each prediction is resized back to for area. For "current" that is
     the reference grid's shape; for "published" it is each scene's native size.
-    "current" stacks keep missing pixels as NaN.
+    "current" stacks keep missing pixels as NaN. "tiles" is "current" at the
+    grid's 30 m, (N, H, W, C), for `glacierview.tiles`.
     """
     if preprocessing not in PREPROCESSING:
         raise ValueError(f"preprocessing must be one of {PREPROCESSING}, not {preprocessing!r}")
@@ -91,7 +92,8 @@ def read_stack(
             glacier_dir, dem_path, filtered_file_path=filtered_file_path
         )
     stack, file_names, grid = prepare_glacier_stack(
-        glacier_dir, dem_path, filtered_file_path=filtered_file_path
+        glacier_dir, dem_path, filtered_file_path=filtered_file_path,
+        dim=None if preprocessing == "tiles" else config.MODEL_INPUT_DIM,
     )
     return stack, file_names, [grid.shape] * len(file_names)
 
@@ -171,9 +173,16 @@ def build_inputs(
 
 
 def predict_probabilities(
-    model, inputs: torch.Tensor, device: torch.device, batch_size: int = 64
+    model, inputs: torch.Tensor, device: torch.device, batch_size: int = 64,
+    preprocessing: str = "current",
 ) -> torch.Tensor:
-    """Per-pixel glacier probability, as (N, 1, H, W) on the CPU."""
+    """Per-pixel glacier probability, as (N, 1, H, W) on the CPU.
+
+    "tiles" inputs are whole 30 m grids, run as overlapping 128x128 tiles
+    (`tiles.predict_series`).
+    """
+    if preprocessing == "tiles":
+        return tiles.predict_series(model, inputs, device, batch_size=batch_size)
     batches = DataLoader(TensorDataset(inputs), batch_size=batch_size, shuffle=False)
     out = []
     with torch.no_grad():
@@ -193,8 +202,9 @@ def areas_km2(
     """
     out = []
     for prediction, size in zip(probabilities, original_sizes, strict=True):
-        resized = torchvision.transforms.Resize(size, antialias=True)(prediction)
-        out.append(float(resized.sum()) * config.KM2_PER_PIXEL)
+        if tuple(prediction.shape[-2:]) != tuple(size):
+            prediction = torchvision.transforms.Resize(size, antialias=True)(prediction)
+        out.append(float(prediction.sum()) * config.KM2_PER_PIXEL)
     return out
 
 
@@ -227,7 +237,7 @@ def segment_glacier(
     inputs = model_inputs(smoothed, preprocessing)
     logger.info("%s: %d scenes", glims_id, len(file_names))
 
-    probabilities = predict_probabilities(model, inputs, device)
+    probabilities = predict_probabilities(model, inputs, device, preprocessing=preprocessing)
     areas = {
         name: areas_km2(AREA_VARIANTS[name](probabilities), sizes) for name in variants
     }

@@ -61,6 +61,9 @@ class TrainConfig:
     #: The optimizer still starts fresh, so this continues a model, not a run;
     #: `fit(resume=True)` continues a run.
     init_weights: str | None = None
+    #: Train on 128x128 crops of 30 m pairs (`TileDataset`) instead of whole
+    #: glaciers resized to 128x128: the tile model (`glacierview.tiles`).
+    tiles: bool = False
 
     def as_dict(self) -> dict:
         return asdict(self)

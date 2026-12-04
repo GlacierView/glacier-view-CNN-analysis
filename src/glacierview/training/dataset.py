@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import tifffile
 import torch
 import torchvision.transforms.functional as TF
 from skimage import io
@@ -15,6 +16,7 @@ from torch.utils.data import Dataset
 from glacierview.log import get_logger
 from glacierview.models import IN_CHANNELS
 from glacierview.preprocess import add_spectral_indices
+from glacierview.tiles import TILE, pad_to_tile
 
 logger = get_logger(__name__)
 
@@ -116,6 +118,21 @@ def _to_chw(array: np.ndarray) -> np.ndarray:
     return array
 
 
+def augment_pair(image: torch.Tensor, label: torch.Tensor):
+    """Flip and blur, each independently at p=0.5.
+
+    Each sample is replaced by one transformed copy, so the dataset does
+    not grow; independent coin flips cover the combinations of the three.
+    """
+    if random.random() > 0.5:
+        image, label = TF.vflip(image), TF.vflip(label)
+    if random.random() > 0.5:
+        image, label = TF.hflip(image), TF.hflip(label)
+    if random.random() > 0.5:
+        image, label = TF.gaussian_blur(image, 3), TF.gaussian_blur(label, 3)
+    return image, label
+
+
 class GlacierDataset(Dataset):
     """Image/mask pairs, normalised, with NDSI and NDWI prepended.
 
@@ -145,18 +162,7 @@ class GlacierDataset(Dataset):
         return len(self.manifest)
 
     def _augment(self, image, label):
-        """Flip and blur, each independently at p=0.5.
-
-        Each sample is replaced by one transformed copy, so the dataset does
-        not grow; independent coin flips cover the combinations of the three.
-        """
-        if random.random() > 0.5:
-            image, label = TF.vflip(image), TF.vflip(label)
-        if random.random() > 0.5:
-            image, label = TF.hflip(image), TF.hflip(label)
-        if random.random() > 0.5:
-            image, label = TF.gaussian_blur(image, 3), TF.gaussian_blur(label, 3)
-        return image, label
+        return augment_pair(image, label)
 
     def __getitem__(self, idx: int):
         row = self.manifest.iloc[idx]
@@ -189,4 +195,61 @@ class GlacierDataset(Dataset):
         label = torch.tensor(_to_chw(io.imread(self.data_dir / row["mask"])))
         if self.augment:
             image, label = self._augment(image, label)
+        return image, label
+
+
+class TileDataset(Dataset):
+    """Pairs at 30 m (`config.native_training_set_dir`), served as 128x128 crops.
+
+    For the tile model (`glacierview.tiles`). With ``random_crop`` (training)
+    each sample is a new crop: half the time centred on a random glacier
+    pixel, otherwise anywhere in the grid. Without it (evaluation) the crop
+    is fixed, centred on the glacier's centroid, so eval losses compare across
+    epochs. Grids smaller than a tile are mirrored out to one
+    (`tiles.pad_to_tile`), image and label alike.
+
+    Images are stored (1, H, W, 7) as written by
+    ``build_training_pair(..., native=True)``; masks (H, W, 1).
+    """
+
+    def __init__(self, manifest: pd.DataFrame, data_dir: Path, augment: bool = False,
+                 random_crop: bool = True, tile: int = TILE):
+        self.manifest = manifest.reset_index(drop=True)
+        self.data_dir = Path(data_dir)
+        self.augment, self.random_crop, self.tile = augment, random_crop, tile
+
+    def __len__(self) -> int:
+        return len(self.manifest)
+
+    def _origin(self, label: np.ndarray) -> tuple[int, int]:
+        h, w = label.shape
+        tile = self.tile
+        glacier = np.flatnonzero(label)
+        if self.random_crop and (glacier.size == 0 or random.random() < 0.5):
+            return random.randint(0, h - tile), random.randint(0, w - tile)
+        if self.random_crop:
+            cy, cx = divmod(int(glacier[random.randrange(glacier.size)]), w)
+        elif glacier.size:
+            ys, xs = np.divmod(glacier, w)
+            cy, cx = int(ys.mean()), int(xs.mean())
+        else:
+            cy, cx = h // 2, w // 2
+        return (min(max(cy - tile // 2, 0), h - tile), min(max(cx - tile // 2, 0), w - tile))
+
+    def __getitem__(self, idx: int):
+        row = self.manifest.iloc[idx]
+        image = tifffile.imread(self.data_dir / row["img"])
+        image = np.moveaxis(image.reshape(image.shape[-3:]), -1, 0).astype(np.float32)
+        label = tifffile.imread(self.data_dir / row["mask"])
+        label = label.reshape(label.shape[:2])[np.newaxis].astype(np.float32)
+        if image.shape[1:] != label.shape[1:]:
+            raise ValueError(f"{row['img']}: image {image.shape[1:]} but mask {label.shape[1:]}")
+        image, label = pad_to_tile(image, self.tile), pad_to_tile(label, self.tile)
+        y, x = self._origin(label[0])
+        tile = self.tile
+        image = torch.from_numpy(np.ascontiguousarray(image[:, y:y + tile, x:x + tile]))
+        label = torch.from_numpy(np.ascontiguousarray(label[:, y:y + tile, x:x + tile]))
+        image = add_spectral_indices(image.unsqueeze(0))[0]
+        if self.augment:
+            image, label = augment_pair(image, label)
         return image, label

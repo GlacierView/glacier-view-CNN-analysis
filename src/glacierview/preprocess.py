@@ -45,7 +45,8 @@ from glacierview.config import (
 )
 
 #: The preprocessing pipelines `inference.predict.build_inputs` can run.
-PREPROCESSING = ("current", "published")
+#: "tiles" is "current" kept at 30 m, for a model run on tiles (`glacierview.tiles`).
+PREPROCESSING = ("current", "published", "tiles")
 #: Below this share of valid input under it, a resized or time-smoothed pixel
 #: counts as missing. The threshold only guards the division: any real support
 #: gives a usable average.
@@ -195,34 +196,42 @@ def resize_masked(array: np.ndarray, dim: tuple[int, int]) -> np.ndarray:
 # The current pipeline
 # --------------------------------------------------------------------------- #
 
-def prepare_scene(path: Path | str, grid: raster_io.Grid) -> np.ndarray:
-    """One scene on `grid`, as (128, 128, len(COMMON_BANDS)) float32, NaN where missing."""
+Dim = tuple[int, int] | None
+
+
+def prepare_scene(path: Path | str, grid: raster_io.Grid, dim: Dim = MODEL_INPUT_DIM) -> np.ndarray:
+    """One scene on `grid`, as (128, 128, len(COMMON_BANDS)) float32, NaN where missing.
+
+    ``dim=None`` keeps the grid's 30 m pixels instead of resizing (`glacierview.tiles`).
+    """
     path = Path(path)
     indexes = band_indexes(satellite_of(path.name), COMMON_BANDS, raster_io.band_count(path))
-    return prepare_raw(raster_io.read_scene(path, indexes, grid))
+    return prepare_raw(raster_io.read_scene(path, indexes, grid), dim)
 
 
-def prepare_raw(raw: np.ndarray) -> np.ndarray:
+def prepare_raw(raw: np.ndarray, dim: Dim = MODEL_INPUT_DIM) -> np.ndarray:
     """`COMMON_BANDS` DNs on the reference grid (HWC, NaN where missing) as model input.
 
-    Clipped to the cut-offs, scaled to [0, 1] and resized to 128x128, NaN where
-    missing. Scenes from a folder and from a cube both go through it.
+    Clipped to the cut-offs, scaled to [0, 1] and resized to ``dim`` (None: not
+    resized), NaN where missing. Scenes from a folder and from a cube both go
+    through it.
     """
-    scaled = scale_to_cutoffs({"scene": raw}, list(COMMON_BANDS))["scene"]
-    return resize_masked(scaled.astype(np.float32), MODEL_INPUT_DIM)
+    scaled = scale_to_cutoffs({"scene": raw}, list(COMMON_BANDS))["scene"].astype(np.float32)
+    return scaled if dim is None else resize_masked(scaled, dim)
 
 
-def prepare_dem(dem_path: Path | str, grid: raster_io.Grid) -> np.ndarray:
+def prepare_dem(dem_path: Path | str, grid: raster_io.Grid, dim: Dim = MODEL_INPUT_DIM
+                ) -> np.ndarray:
     """A glacier's DEM on `grid`, as (128, 128, 1) float32 with no NaN.
 
     The DEM has no fixed cut-offs, so it keeps the per-raster stretch. It is
     stretched at 30 m and then resized, like the scenes, in training and at
-    inference alike.
+    inference alike. ``dim=None`` leaves it at 30 m.
     """
     dem = raster_io.read_dem(dem_path, grid)
     dem = normalize_rasters({"dem": dem})["dem"]
     dem = fill_missing(dem[np.newaxis])[0].astype(np.float32)
-    return resize_rasters({"dem": dem}, MODEL_INPUT_DIM)["dem"]
+    return dem if dim is None else resize_rasters({"dem": dem}, dim)["dem"]
 
 
 def _no_scenes_message(glacier_dir: Path, filtered_file_path) -> str:
@@ -243,6 +252,7 @@ def prepare_glacier_stack(
     glacier_dir: Path | str,
     dem_path: Path | str,
     filtered_file_path: Path | str | None = None,
+    dim: Dim = MODEL_INPUT_DIM,
 ) -> tuple[np.ndarray, list[str], raster_io.Grid]:
     """Read one glacier's scenes onto a single grid and return the stack.
 
@@ -253,6 +263,9 @@ def prepare_glacier_stack(
     scaled and shrunk to 128x128 before the next is opened, so memory holds only
     the 128x128 stack. Nothing is read at full resolution all at once.
 
+    ``dim=None`` keeps every scene at the grid's 30 m, (N, H, W, C), for a
+    model run on tiles (`glacierview.tiles`).
+
     Returns:
         stack: (N, 128, 128, len(COMMON_BANDS) + 1) float32, date-ordered, DEM
             last. Missing band pixels are NaN; the DEM has none.
@@ -262,7 +275,7 @@ def prepare_glacier_stack(
     """
     glacier_dir = Path(glacier_dir)
     if cube.is_cube(glacier_dir):
-        return _prepare_cube_stack(glacier_dir, dem_path, filtered_file_path)
+        return _prepare_cube_stack(glacier_dir, dem_path, filtered_file_path, dim)
     names = raster_io.list_scenes(
         glacier_dir, filtered_file_path=filtered_file_path, since=config.FIRST_VALID_DATE
     )
@@ -270,15 +283,15 @@ def prepare_glacier_stack(
         raise FileNotFoundError(_no_scenes_message(glacier_dir, filtered_file_path))
 
     grid = raster_io.reference_grid(dem_path)
-    dem = prepare_dem(dem_path, grid)
-    stack = np.empty((len(names), *MODEL_INPUT_DIM, len(COMMON_BANDS) + 1), dtype=np.float32)
+    dem = prepare_dem(dem_path, grid, dim)
+    stack = np.empty((len(names), *(dim or grid.shape), len(COMMON_BANDS) + 1), dtype=np.float32)
     for i, name in enumerate(names):
-        stack[i, :, :, :-1] = prepare_scene(glacier_dir / name, grid)
+        stack[i, :, :, :-1] = prepare_scene(glacier_dir / name, grid, dim)
         stack[i, :, :, -1:] = dem
     return stack, names, grid
 
 
-def _prepare_cube_stack(path: Path, dem_path, filtered_file_path):
+def _prepare_cube_stack(path: Path, dem_path, filtered_file_path, dim: Dim):
     grid = raster_io.reference_grid(dem_path)
     with cube.Cube(path) as c:
         if not cube.same_grid(c.grid, grid):
@@ -287,11 +300,11 @@ def _prepare_cube_stack(path: Path, dem_path, filtered_file_path):
                                         since=config.FIRST_VALID_DATE)
         if not names:
             raise FileNotFoundError(_no_scenes_message(path, filtered_file_path))
-        dem = prepare_dem(dem_path, grid)
-        stack = np.empty((len(names), *MODEL_INPUT_DIM, len(COMMON_BANDS) + 1),
+        dem = prepare_dem(dem_path, grid, dim)
+        stack = np.empty((len(names), *(dim or grid.shape), len(COMMON_BANDS) + 1),
                          dtype=np.float32)
         for i, name in enumerate(names):
-            stack[i, :, :, :-1] = prepare_raw(c.read(name, COMMON_BANDS))
+            stack[i, :, :, :-1] = prepare_raw(c.read(name, COMMON_BANDS), dim)
             stack[i, :, :, -1:] = dem
     return stack, names, grid
 

@@ -118,7 +118,7 @@ def run(
     if glims_ids is None:
         on_disk = ({d.name for d in landsat.iterdir() if d.is_dir() and not d.name.startswith(".")}
                    if landsat.is_dir() else set())
-        if preprocessing == "current":  # cubes too; "published" needs the scene folders
+        if preprocessing != "published":  # cubes too; "published" needs the scene folders
             on_disk |= {p.stem for p in cubes.glob("*.h5")}
         glims_ids = sorted(on_disk)
         if filtered_file_path:
@@ -171,12 +171,12 @@ def run(
                     overlay=True,
                     ground_truth=(render.ground_truth_mask(
                         glims_id, config.dem_path(glims_id, data_label))
-                        if preprocessing == "current" else None),
+                        if preprocessing != "published" else None),
                     areas=result["areas"]["binary"],
                     missing=result["missing"],
                     scenes_dir=predict.scene_source(glims_id, data_label, preprocessing),
                     grid=(raster_io.reference_grid(config.dem_path(glims_id, data_label))
-                          if preprocessing == "current" else None),
+                          if preprocessing != "published" else None),
                 )
             logger.info("[%d/%d] %s", i, len(glims_ids), glims_id)
     finally:

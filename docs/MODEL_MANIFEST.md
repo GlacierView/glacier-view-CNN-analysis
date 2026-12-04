@@ -6,7 +6,7 @@ Generated 2026-09-19. Records what each checkpoint is, because nothing else on d
 All of them were backed up on 2026-09-19 to `s3://segmentation-model-gv/checkpoints/` (us-east-1).
 The production checkpoint is also published, converted to safetensors, at
 <https://huggingface.co/GlacierView/glacierview-unet>. See "Published copy" below.
-A model retrained on the current preprocessing (2026-12-03) is at
+A model retrained on the current preprocessing (2026-12-03, continued 2026-12-04) is at
 <https://huggingface.co/GlacierView/glacierview-unet-v2>. See "Retrained for `--preprocessing
 current`" at the end.
 
@@ -250,3 +250,36 @@ Trient on the committed sample, `--preprocessing current` (sigma 2):
 |---|---|---|
 | Retrained | 6.27 → 5.63 km² | 5.27 → 4.96 km² |
 | Published | 6.20 → 5.73 km² | 5.85 → 5.79 km² |
+
+### Continued for 30 epochs (2026-12-04): the current `glacierview-unet-v2`
+
+The weights above were trained for 30 more epochs and replaced them on the Hub. Revision `af4e662`
+still holds the first v2.
+
+- **Recipe:** `glacierview train --epochs 30 --init-weights experiments/reference_grid_v2/model.state_dict.pt`.
+  Same data, split (seed 0) and settings. The optimizer starts fresh, and the starting weights' eval
+  loss (0.2156) is the bar to beat. Best epoch **24** of 30 (eval loss **0.2074**). Training loss
+  fell from 0.136 to 0.091 over the run, but eval loss fell only 4% and stayed flat at 0.207–0.220
+  from about epoch 12, so more epochs are unlikely to help. 2.2 h on the M1 Pro. `--init-weights`
+  is newer than `9a3e953`.
+- **Files:** `experiments/reference_grid_v2_continued/` (gitignored): `model.state_dict.pt` (sha256
+  `88a7285d2706c0fd616ad3ed87ee06af173e3dd7cedb4b08d0a42fd493e16dff`), `last.pt`, `run.json`,
+  `progress.json` and `train.log`.
+- **Published copy:** `GlacierView/glacierview-unet-v2` (**private**), commit `8b6e44a`.
+  `model.safetensors` sha256 `b24e19e8fa6ddc1bf4fba0155e4669eb0f9ee8c9d3e01aa04f5da163a185d1c1`;
+  `config.json` unchanged; `training_run.json` is this run and `training_run_initial.json` the 50-epoch
+  one. Verified: the Hub copy's outputs are bit-identical to the state dict's, it reproduces the
+  Trient figure below, and `@af4e662` still loads the first v2 unchanged.
+
+| Test set | n | Continued | First v2 | Published |
+|---|---|---|---|---|
+| Test split, glaciers neither model trained on | 72 | **0.865** (Jaccard 0.762) | 0.862 (0.758) | 0.852 (0.742) |
+| Full test split | 440 | **0.890** (0.802) | 0.887 (0.797) | 0.883 (0.791) |
+| 100 committed sample glaciers | 100 | 0.934 (0.876) | 0.922 (0.856) | 0.845 (0.733) |
+
+Per image against the first v2 (paired bootstrap, 10,000 resamples): the full test split gains
++0.0035 Dice (95% +0.001 to +0.006; 178 images better, 122 worse, 140 within 0.005). The 72 unseen
+gain +0.005, but their interval (−0.002 to +0.013) includes zero.
+
+Trient, `--preprocessing current`: 6.23 → 5.51 km² with the quality filter (62 scenes), 5.24 → 5.23
+km² with `--no-filter` (1,733 scenes).

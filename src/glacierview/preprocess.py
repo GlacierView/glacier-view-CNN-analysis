@@ -35,9 +35,9 @@ import torch
 import torchvision
 from scipy.ndimage import gaussian_filter1d
 
-from glacierview import config
+from glacierview import config, cube
 from glacierview import rasters as raster_io
-from glacierview.bands import CUTOFFS_DN, landsat_bands
+from glacierview.bands import CUTOFFS_DN, FULL_BAND_COUNT, band_positions
 from glacierview.config import (
     COMMON_BANDS,
     INDEX_EPSILON,
@@ -57,13 +57,19 @@ MIN_VALID_WEIGHT = 1e-3
 # --------------------------------------------------------------------------- #
 
 def satellite_of(file_name: str) -> str:
-    """``l5``, ``l7`` or ``l8``, from token 2 of a scene's filename."""
+    """``l5``, ``l7``, ``l8`` or ``l9``, from token 2 of a scene's filename."""
     return file_name.split("_")[2].lower()
 
 
-def band_indexes(satellite: str, band_names: list[str] | tuple[str, ...]) -> list[int]:
-    """Positions of `band_names` in one satellite's files, in the order given."""
-    bands = landsat_bands[satellite]
+def band_indexes(
+    satellite: str, band_names: list[str] | tuple[str, ...], band_count: int = FULL_BAND_COUNT
+) -> list[int]:
+    """Positions of `band_names` in one satellite's files, in the order given.
+
+    ``band_count`` is the file's, which says whether it is a full or a compact
+    export (`bands.band_positions`).
+    """
+    bands = band_positions(satellite, band_count)
     return [bands[b] for b in band_names]
 
 
@@ -72,20 +78,15 @@ def get_common_bands(
 ) -> dict[str, np.ndarray]:
     """Keep only `common_bands`, in that order, so every satellite yields the same channels.
 
-    Landsat 5/7 and Landsat 8 order their bands differently. Landsat 8 has an
+    Landsat 5/7 and Landsat 8/9 order their bands differently. Landsat 8 has an
     extra coastal-aerosol band first, so the band index for e.g. `swir` depends
     on the satellite. The satellite is read from the third underscore-delimited
-    field of the filename.
+    field of the filename, and the layout (full or compact) from the band count.
     """
     selected = {}
     for file_name, raster in rasters.items():
-        satellite = satellite_of(file_name)
-        expected = len(landsat_bands[satellite])
-        if raster.shape[2] != expected:
-            raise ValueError(
-                f"{file_name}: {raster.shape[2]} bands, expected {expected} for {satellite}"
-            )
-        selected[file_name] = raster[:, :, band_indexes(satellite, common_bands)]
+        indexes = band_indexes(satellite_of(file_name), common_bands, raster.shape[2])
+        selected[file_name] = raster[:, :, indexes]
     return selected
 
 
@@ -197,9 +198,17 @@ def resize_masked(array: np.ndarray, dim: tuple[int, int]) -> np.ndarray:
 def prepare_scene(path: Path | str, grid: raster_io.Grid) -> np.ndarray:
     """One scene on `grid`, as (128, 128, len(COMMON_BANDS)) float32, NaN where missing."""
     path = Path(path)
-    indexes = band_indexes(satellite_of(path.name), COMMON_BANDS)
-    raw = raster_io.read_scene(path, indexes, grid)
-    scaled = scale_to_cutoffs({path.name: raw}, list(COMMON_BANDS))[path.name]
+    indexes = band_indexes(satellite_of(path.name), COMMON_BANDS, raster_io.band_count(path))
+    return prepare_raw(raster_io.read_scene(path, indexes, grid))
+
+
+def prepare_raw(raw: np.ndarray) -> np.ndarray:
+    """`COMMON_BANDS` DNs on the reference grid (HWC, NaN where missing) as model input.
+
+    Clipped to the cut-offs, scaled to [0, 1] and resized to 128x128, NaN where
+    missing. Scenes from a folder and from a cube both go through it.
+    """
+    scaled = scale_to_cutoffs({"scene": raw}, list(COMMON_BANDS))["scene"]
     return resize_masked(scaled.astype(np.float32), MODEL_INPUT_DIM)
 
 
@@ -217,9 +226,13 @@ def prepare_dem(dem_path: Path | str, grid: raster_io.Grid) -> np.ndarray:
 
 
 def _no_scenes_message(glacier_dir: Path, filtered_file_path) -> str:
-    total = len(list(glacier_dir.glob("*.tif")))
+    if cube.is_cube(glacier_dir):
+        with cube.Cube(glacier_dir) as c:
+            total = len(c)
+    else:
+        total = len(list(glacier_dir.glob("*.tif")))
     if total == 0:
-        return f"no .tif files in {glacier_dir}"
+        return f"no scenes in {glacier_dir}"
     reasons = [f"dated before {config.FIRST_VALID_DATE:%Y-%m-%d}"]
     if filtered_file_path:
         reasons.append(f"not listed in {filtered_file_path}")
@@ -233,6 +246,9 @@ def prepare_glacier_stack(
 ) -> tuple[np.ndarray, list[str], raster_io.Grid]:
     """Read one glacier's scenes onto a single grid and return the stack.
 
+    ``glacier_dir`` is the glacier's scene folder or its cube (`glacierview.cube`);
+    a cube's scenes are already on the grid, and give the same stack.
+
     Scenes before `config.FIRST_VALID_DATE` are skipped. Each scene is read,
     scaled and shrunk to 128x128 before the next is opened, so memory holds only
     the 128x128 stack. Nothing is read at full resolution all at once.
@@ -245,6 +261,8 @@ def prepare_glacier_stack(
             resized back to ``grid.shape`` before areas are measured.
     """
     glacier_dir = Path(glacier_dir)
+    if cube.is_cube(glacier_dir):
+        return _prepare_cube_stack(glacier_dir, dem_path, filtered_file_path)
     names = raster_io.list_scenes(
         glacier_dir, filtered_file_path=filtered_file_path, since=config.FIRST_VALID_DATE
     )
@@ -257,6 +275,24 @@ def prepare_glacier_stack(
     for i, name in enumerate(names):
         stack[i, :, :, :-1] = prepare_scene(glacier_dir / name, grid)
         stack[i, :, :, -1:] = dem
+    return stack, names, grid
+
+
+def _prepare_cube_stack(path: Path, dem_path, filtered_file_path):
+    grid = raster_io.reference_grid(dem_path)
+    with cube.Cube(path) as c:
+        if not cube.same_grid(c.grid, grid):
+            raise ValueError(f"{path.name} is on another grid than {Path(dem_path).name}'s")
+        names = raster_io.filter_scenes(c.file_names, filtered_file_path,
+                                        since=config.FIRST_VALID_DATE)
+        if not names:
+            raise FileNotFoundError(_no_scenes_message(path, filtered_file_path))
+        dem = prepare_dem(dem_path, grid)
+        stack = np.empty((len(names), *MODEL_INPUT_DIM, len(COMMON_BANDS) + 1),
+                         dtype=np.float32)
+        for i, name in enumerate(names):
+            stack[i, :, :, :-1] = prepare_raw(c.read(name, COMMON_BANDS))
+            stack[i, :, :, -1:] = dem
     return stack, names, grid
 
 
@@ -343,6 +379,9 @@ def prepare_glacier_stack_published(
             be resized back before areas are measured.
     """
     glacier_dir = Path(glacier_dir)
+    if cube.is_cube(glacier_dir):
+        raise ValueError(f"{glacier_dir.name}: the published pipeline reads each scene on its "
+                         "own grid, which a cube no longer has; use the scene folder")
     images = raster_io.get_rasters(
         glacier_dir, filtered_file_path=filtered_file_path, since=config.FIRST_VALID_DATE
     )

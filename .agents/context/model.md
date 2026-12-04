@@ -81,14 +81,17 @@ experiments (`bl_gr_re_ni_sw_th_de_v{0,1,2}.h5`, `re_ni_sw_de_v1.h5`, …). All 
 `s3://segmentation-model-gv/checkpoints/`, with a `MANIFEST.md` recording channel counts, SHA-256s
 and the training recipe. Bucket versioning there is still disabled, so an overwrite is unrecoverable.
 
-### Retrained for `current` (2026-12-03)
+### Retrained for `current` (2026-12-03, continued 2026-12-04)
 
 `glacierview train --epochs 50` on the 8,787-pair reference-grid set (`config.training_set_dir()`),
-chosen by the fixed `sql/training_data_query.sql`. Best epoch 49 of 50, with eval loss still falling.
-Weights: `experiments/reference_grid_v2/model.state_dict.pt` locally (gitignored), and
-`GlacierView/glacierview-unet-v2` on Hugging Face (private, commit `af4e662`) with a model card. Glacier Dice on
-`current` inputs, against the published checkpoint on the same inputs: 0.862 vs 0.852 on the 72 test
-images neither model trained on, and 0.887 vs 0.883 on the full 440-image test split. Details in
+chosen by the fixed `sql/training_data_query.sql`: best epoch 49 of 50. Then `--epochs 30
+--init-weights` from those weights: best epoch 24, eval loss 0.2156 → 0.2074, with eval loss flat
+from about epoch 12, so more epochs are unlikely to help. Weights:
+`experiments/reference_grid_v2_continued/model.state_dict.pt` locally (gitignored), and
+`GlacierView/glacierview-unet-v2` on Hugging Face (private, commit `8b6e44a`; the first v2 is
+revision `af4e662`) with a model card. Glacier Dice on `current` inputs, against the published
+checkpoint on the same inputs: 0.865 vs 0.852 on the 72 test images neither model trained on, and
+0.890 vs 0.883 on the full 440-image test split (the first v2: 0.862 and 0.887). Details in
 `docs/MODEL_MANIFEST.md`.
 
 ### Training recipe: the paper's description vs the `glacierview train` defaults

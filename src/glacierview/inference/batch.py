@@ -21,7 +21,7 @@ import pandas as pd
 
 from glacierview import config
 from glacierview import rasters as raster_io
-from glacierview.inference import render
+from glacierview.inference import predict, render
 from glacierview.inference.predict import AREA_VARIANTS, segment_glacier
 from glacierview.log import get_logger
 
@@ -111,14 +111,16 @@ def run(
             ``out_dir``. They are counted in ``skipped``, not ``succeeded``.
         preprocessing: as for `inference.predict.build_inputs`.
     """
-    landsat = config.landsat_dir(data_label)
-    if not landsat.is_dir():
+    landsat, cubes = config.landsat_dir(data_label), config.cube_dir(data_label)
+    if not landsat.is_dir() and not cubes.is_dir():
         raise FileNotFoundError(f"no landing zone at {landsat}")
 
     if glims_ids is None:
-        glims_ids = sorted(
-            d.name for d in landsat.iterdir() if d.is_dir() and not d.name.startswith(".")
-        )
+        on_disk = ({d.name for d in landsat.iterdir() if d.is_dir() and not d.name.startswith(".")}
+                   if landsat.is_dir() else set())
+        if preprocessing == "current":  # cubes too; "published" needs the scene folders
+            on_disk |= {p.stem for p in cubes.glob("*.h5")}
+        glims_ids = sorted(on_disk)
         if filtered_file_path:
             # A glacier with no scene in the filter isn't part of the run;
             # leave it out rather than count it as a failure.
@@ -172,7 +174,7 @@ def run(
                         if preprocessing == "current" else None),
                     areas=result["areas"]["binary"],
                     missing=result["missing"],
-                    scenes_dir=config.glacier_dir(glims_id, data_label),
+                    scenes_dir=predict.scene_source(glims_id, data_label, preprocessing),
                     grid=(raster_io.reference_grid(config.dem_path(glims_id, data_label))
                           if preprocessing == "current" else None),
                 )

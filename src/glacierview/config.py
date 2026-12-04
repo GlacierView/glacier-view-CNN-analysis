@@ -59,6 +59,10 @@ TRAINING_DATA_LABEL = "localized_time_series_for_training_c02_t1_l2"
 
 DEFAULT_DATA_LABEL = os.environ.get("GV_DATA_LABEL", INFERENCE_DATA_LABEL)
 
+#: The Google Cloud project Earth Engine bills and checks access against
+#: (`earthengine.initialize`). Set ``GV_EE_PROJECT`` to use another one.
+EE_PROJECT = os.environ.get("GV_EE_PROJECT", "glacierview")
+
 #: No scene before this is pulled, queried or used. Landsat 5's blue band reads
 #: about 45% low over snow from launch (March 1984) until November 1984: the
 #: blue/green ratio over snow is 0.52-0.63 through August, recovers through
@@ -113,6 +117,26 @@ def landsat_dir(data_label: str | None = None, root: Path | None = None) -> Path
 def glacier_dir(glims_id: str, data_label: str | None = None, root: Path | None = None) -> Path:
     """One glacier's scenes."""
     return landsat_dir(data_label, root) / glims_id
+
+
+def cube_dir(data_label: str | None = None, root: Path | None = None) -> Path:
+    """One file per glacier with every scene on its reference grid (`glacierview.cube`)."""
+    return landing_zone(data_label, root) / "cubes"
+
+
+def cube_path(glims_id: str, data_label: str | None = None, root: Path | None = None) -> Path:
+    return cube_dir(data_label, root) / f"{glims_id}.h5"
+
+
+def scene_source(glims_id: str, data_label: str | None = None, root: Path | None = None) -> Path:
+    """A glacier's scenes for the current pipeline: its cube if there is one, else its folder."""
+    path = cube_path(glims_id, data_label, root)
+    return path if path.exists() else glacier_dir(glims_id, data_label, root)
+
+
+def catalogue_dir(data_label: str | None = None, root: Path | None = None) -> Path:
+    """Every candidate scene's metadata, one Parquet file per glacier (`EePull.catalogue`)."""
+    return landing_zone(data_label, root) / "catalogue"
 
 
 def dem_dir(data_label: str | None = None, root: Path | None = None) -> Path:

@@ -126,7 +126,8 @@ def cmd_infer(args) -> int:
                 if args.preprocessing == "current" else None),
             areas=result["areas"]["binary"],
             missing=result["missing"],
-            scenes_dir=config.glacier_dir(args.glims_id, args.data_label),
+            scenes_dir=predict_mod.scene_source(args.glims_id, args.data_label,
+                                                args.preprocessing),
             grid=(raster_io.reference_grid(config.dem_path(args.glims_id, args.data_label))
                   if args.preprocessing == "current" else None),
         )
@@ -239,7 +240,10 @@ def cmd_train(args) -> int:
         seed=args.seed,
         num_workers=args.num_workers,
         normalize=args.normalize,
+        init_weights=args.init_weights,
     )
+    if args.resume and args.init_weights:
+        raise SystemExit("--resume continues from the run's own last.pt; drop --init-weights")
     logger.info("training config: %s", cfg.as_dict())
 
     train_df, holdout = build_manifest(data_dir, test_size=args.test_size, seed=args.seed)
@@ -257,7 +261,8 @@ def cmd_train(args) -> int:
     )
 
     out_dir = Path(args.out_dir)
-    model, result = fit(*datasets, cfg=cfg, device=_device(args.device), out_dir=out_dir)
+    model, result = fit(*datasets, cfg=cfg, device=_device(args.device), out_dir=out_dir,
+                        resume=args.resume)
 
     save_state_dict(model, out_dir / "model.state_dict.pt")
     (out_dir / "run.json").write_text(json.dumps({
@@ -265,6 +270,7 @@ def cmd_train(args) -> int:
         "epoch_losses": result.epoch_losses,
         "eval_losses": result.eval_losses,
         "best_epoch": result.best_epoch,
+        "initial_eval_loss": result.initial_eval_loss,
         "dice": result.dice,
         "jaccard": result.jaccard,
     }, indent=2))
@@ -351,6 +357,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--test-size", type=float, default=0.1)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--num-workers", type=int, default=0)
+    p.add_argument(
+        "--init-weights",
+        help="start from these weights (a checkpoint file or Hugging Face repo id) "
+             "instead of the ImageNet encoder; the optimizer starts fresh",
+    )
+    p.add_argument(
+        "--resume", action="store_true",
+        help="continue the run in --out-dir from its last.pt, up to --epochs in total",
+    )
     p.add_argument(
         "--normalize", action="store_true",
         help="re-normalise each image as the published recipe did; only for the "

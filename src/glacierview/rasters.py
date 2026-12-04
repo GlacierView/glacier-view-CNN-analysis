@@ -92,12 +92,37 @@ def list_scenes(
         since: skip scenes acquired before this date (token 1 of the name).
     """
     names = sorted(p.name for p in Path(directory).glob("*.tif"))
+    return filter_scenes(names, filtered_file_path, since)
+
+
+def filter_scenes(
+    names: list[str],
+    filtered_file_path: Path | str | None = None,
+    since: datetime | None = None,
+) -> list[str]:
+    """`list_scenes`'s filters applied to a list of scene file names, kept in order."""
     if filtered_file_path:
         allowed = set(pd.read_csv(filtered_file_path)["file_name"])
         names = [n for n in names if n in allowed]
     if since:
         names = [n for n in names if datetime.fromisoformat(n.split("_")[1]) >= since]
-    return names
+    return list(names)
+
+
+def band_count(path: Path | str) -> int:
+    """How many bands a raster has, read from its header only."""
+    with rasterio.open(path) as src:
+        return src.count
+
+
+def valid_fraction(path: Path | str, band: int = 1) -> float:
+    """The share of one band's pixels that hold data (not the no-data value, not masked).
+
+    A NASADEM over ground it doesn't cover, north of 60°N, comes back 0.
+    """
+    with rasterio.open(path) as src:
+        data = src.read(band, masked=True)
+    return float(1 - np.ma.getmaskarray(data).mean()) if data.size else 0.0
 
 
 def read_scene(path: Path | str, band_indexes: list[int], grid: Grid) -> np.ndarray:

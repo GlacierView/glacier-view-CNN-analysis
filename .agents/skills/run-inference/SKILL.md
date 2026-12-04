@@ -52,8 +52,7 @@ glaciers' listed scenes, segments them, deletes them, and moves on:
 
 ```bash
 uv run hf auth login     # once: the Hugging Face repo is private
-aws s3 cp --region us-west-1 <Athena result of inference_data_query_250.sql> \
-  src/glims/data/inference_samples/filtered_inference_data_250.csv
+# the file list: notebook 07's DuckDB cell writes it (inference_data_query_250.sql)
 caffeinate -i uv run glacierview --logfile areas_s3.log areas-s3 \
   --file-list src/glims/data/inference_samples/filtered_inference_data_250.csv \
   --checkpoint GlacierView/glacierview-unet --preprocessing published --out-dir <dir>

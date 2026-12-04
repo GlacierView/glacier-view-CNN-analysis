@@ -62,6 +62,15 @@ def dates_from_filenames(file_names: list[str]) -> list[datetime]:
     return [datetime.strptime(f.split("_")[1], "%Y-%m-%d") for f in file_names]
 
 
+def scene_source(glims_id: str, data_label: str | None = None,
+                 preprocessing: str = "current") -> Path:
+    """Where a glacier's scenes are read from: its cube if it has one and the
+    pipeline is "current" (`config.scene_source`), else its scene folder."""
+    if preprocessing == "current":
+        return config.scene_source(glims_id, data_label)
+    return config.glacier_dir(glims_id, data_label)
+
+
 def read_stack(
     glacier_dir: Path | str,
     dem_path: Path | str,
@@ -200,14 +209,15 @@ def segment_glacier(
 ) -> dict:
     """Segment one glacier end to end.
 
-    `filtered_file_path` and `preprocessing` are as for `build_inputs`.
+    `filtered_file_path` and `preprocessing` are as for `build_inputs`. Scenes
+    come from `scene_source`.
 
     Returns a dict with ``file_names``, ``dates``, ``probabilities``,
     ``smoothed``, ``missing`` (see `smooth_stack`) and an ``areas`` mapping of
     variant name to km^2 series.
     """
     stack, file_names, sizes = read_stack(
-        config.glacier_dir(glims_id, data_label),
+        scene_source(glims_id, data_label, preprocessing),
         config.dem_path(glims_id, data_label),
         filtered_file_path=filtered_file_path,
         preprocessing=preprocessing,

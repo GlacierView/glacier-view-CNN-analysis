@@ -43,7 +43,9 @@ paper's exact numbers therefore needs the old script from git history.
 - **How long to train.** The default `--epochs` is 10, which is too short for the fixed loop. The
   2026-12-03 run (8,787 pairs) took about 4 min per epoch on an M1 Pro (MPS), and with `--epochs 50`
   its best eval loss came at epoch 49 and was still falling. Use 50 or more, and check `best_epoch`
-  in `run.json`: near the end means train longer. On a Mac, run long jobs under `caffeinate -is`.
+  in `run.json`: near the end means train longer. Another 30 epochs from those weights
+  (`--init-weights`) gained only Dice +0.003, with eval loss flat after about 12, so about 60–70 in
+  all is enough on this set. On a Mac, run long jobs under `caffeinate -is`.
 - Training data on disk is 7-channel; NDSI and NDWI bring it to the 9 the
   model takes. The loader checks this per image and names the offending file.
 - Two tif vintages exist: the current set reads back as `(1, 128, 128, 7)`,

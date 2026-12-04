@@ -92,7 +92,9 @@ src/glacierview/        the package: import it, or drive it from the CLI
   config.py             paths and constants, overridable by env var
   glims.py              glacier selection, bounding boxes, regions
   earthengine/          Earth Engine export
-  metadata.py           the per-scene tables behind Athena
+  metadata.py           the per-scene tables, and the scene catalogue
+  selection.py          runs the sql/ queries locally with DuckDB
+  cube.py               one file per glacier, scenes on its reference grid
   rasters.py            read GeoTIFFs and DEMs
   preprocess.py         bands -> normalise -> resize -> indices
   bands.py              per-satellite band maps
@@ -104,7 +106,7 @@ notebooks/
   pipeline/             numbered dataset-building steps
   exploration/          sandboxes
   analysis/             the published area analysis
-sql/                    Athena queries
+sql/                    scene-selection SQL (DuckDB runs it locally)
 data/analysis/          committed reference CSVs
 data/sample/training/   a 32-pair training fixture
 data/sample/inference/  every Trient scene, plus 1 scene/DEM/mask for 100 more glaciers

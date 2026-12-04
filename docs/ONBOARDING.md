@@ -330,8 +330,9 @@ the parquet exists purely so Athena can query glacier attributes).
 archive; you send it a query and it returns just your clipped region. Requires a Google account with
 EE access and `ee.Authenticate()` once.
 
-The class `EePull` has `export_landsat(satellite, ...)` for one satellite, `export_all_landsat(...)` for
-all three, and `export_dem(...)`. Each Landsat export builds an **ImageCollection** and filters it
+The class `EePull` has `export_landsat(satellite, ...)` for one satellite, `pull_glacier(job)` for all
+four (Landsat 5, 7, 8 and 9), `pull_glaciers(jobs)` to run many in parallel, and `export_dem(...)` /
+`pull_dems(...)`. Each Landsat export builds an **ImageCollection** and filters it
 *server-side* (as the current code does, and as the September 2024 inference pull did; the 2023
 training pull ran without the cloud and quality filters) — which
 matters, because filtering server-side means you never pay to download images you'd throw away:
@@ -564,7 +565,7 @@ are for work that wants cell-by-cell iteration.
 ```
 src/glacierview/        the package
 notebooks/              pipeline / exploration / analysis
-sql/                    Athena queries
+sql/                    scene-selection SQL (written for Athena; DuckDB runs it locally)
 data/                   committed reference data and a training fixture
 docs/                   this guide, the design doc, the model manifest
 figures/                diagrams and plots
@@ -581,10 +582,12 @@ figures/                diagrams and plots
 | `preprocess.py` | The shared pipeline, in two versions (`current`, `published`): band selection, scaling, resize to 128×128, DEM, time smoothing, NDSI and NDWI. Both inference paths and the training-set build use it, so they cannot drift. |
 | `bands.py` | Per-satellite band-name→index maps (all 19 Earth Engine bands, in file order), the DN encodings, and the fixed cut-offs. |
 | `glims.py` | The GLIMS selection rules, bounding boxes, and the region rollup map (notebooks 01–02). |
-| `metadata.py` | Pull-log parsing, scene and image attributes, flattened Earth Engine metadata: the tables behind Athena (notebooks 06–07). Column order is a contract. |
+| `metadata.py` | Pull-log parsing, scene and image attributes, flattened Earth Engine metadata: the tables behind Athena (notebooks 06–07). Column order is a contract. Also the scene catalogue's columns (`CATALOGUE_COLUMNS`) and `catalogue_from_files` for scenes already on disk. |
+| `selection.py` | Runs the `sql/` queries locally with DuckDB, over the same CSVs Athena read (`run_sql`), and the catalogue selection (`select_scenes`). |
+| `cube.py` | One HDF5 file per glacier with its chosen scenes already on the reference grid (`Cube`, `CubeWriter`, `pack`). The current pipeline reads a cube wherever it reads a scene folder. |
 | `models/unet.py` | **The only definition of the model.** `IN_CHANNELS = 9`. |
 | `models/checkpoints.py` | `load_checkpoint` and `save_state_dict`. Isolates the pickle quirk described in Part 7. |
-| `earthengine/export.py` | `EePull`: Landsat 5/7/8 and NASADEM export with server-side filtering, and the pull log `metadata.parse_pull_log` reads. |
+| `earthengine/export.py` | `EePull`: Landsat 5/7/8/9 and DEM export with server-side filtering, one scene per date, checked and retried downloads, resume markers, parallel glaciers, and the pull log `metadata.parse_pull_log` reads. Also `catalogue` (every candidate scene's metadata and cloud/gap fractions, no pixels) and `fetch_glaciers` (only the chosen scenes, on the reference grid, into cubes). |
 | `inference/predict.py` | The shared core: build inputs, predict, convert masks to km². |
 | `inference/render.py` | GIFs and area plots. Uses a headless matplotlib backend. |
 | `inference/batch.py` | The whole-landing-zone runner, with per-glacier failure isolation and a summary tally. |
@@ -700,6 +703,10 @@ but the module no longer exists in the repo. That idea was abandoned in favour o
 
 **Athena** runs SQL directly over CSV files in S3. **Glue** is the catalog: a crawler scans a prefix,
 infers columns, registers a table. So "the database" is just S3 files plus schema metadata.
+
+Since December 2026 neither is needed to choose scenes: `glacierview.selection` runs the same SQL
+with DuckDB over the CSVs on disk, with the same results (notebooks 06 and 07 end with it). The
+tables below are kept for history and for anyone who prefers the console.
 
 Catalog: **`glacier-view` in us-west-1**. Verified tables and their backing prefixes:
 

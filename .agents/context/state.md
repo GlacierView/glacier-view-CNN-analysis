@@ -117,10 +117,11 @@ Checked by diffing local inventories against the buckets.
      (`processed_training_data_reference_grid/`).
   3. Run `glacierview train`. `build_training_pair` refuses an old scene-grid mask.
 
-  **The retrained model** (`glacierview train --epochs 50`: best epoch 49, about 4 min per epoch on
-  an M1 Pro) is `GlacierView/glacierview-unet-v2`. On `current` inputs its glacier Dice is 0.862,
-  against the published checkpoint's 0.852, on the 72 test images neither model trained on. On
-  Trient it reads 6.27 → 5.63 km² (62 scenes) and 5.27 → 4.96 km² (all 1,733). The inference
+  **The retrained model** (`glacierview train --epochs 50`, then 30 more epochs with
+  `--init-weights`; about 4 min per epoch on an M1 Pro) is `GlacierView/glacierview-unet-v2`. On
+  `current` inputs its glacier Dice is 0.865, against the published checkpoint's 0.852, on the 72
+  test images neither model trained on. On Trient it reads 6.23 → 5.51 km² (62 scenes) and
+  5.24 → 5.23 km² (all 1,733). The inference
   glaciers stay in its training set, by decision: accuracy on them is in-sample. Details in
   `docs/MODEL_MANIFEST.md`.
 - **Display:** `scene_viewer.ipynb` gives a saturated visible band the brightest unsaturated
@@ -137,8 +138,46 @@ Checked by diffing local inventories against the buckets.
   Applying it moves the published weighted slopes: North America −0.0398 → −0.0277, Europe
   −0.1054 → −0.1092, South America −0.0836 → −0.0793, Asia −0.0552 → −0.0540, Caucausus
   −0.0654 → −0.0642. The data already on S3 and the Athena tables still include the early scenes.
-- **Notebooks 03–05 hardcode a personal Earth Engine Cloud project** (`psyched-upgrade-377000`).
-  Anyone else must substitute theirs.
+- **The Earth Engine notebooks (03–05b) use `config.EE_PROJECT`**, the Cloud project `glacierview`
+  since 2026-12-04 (it was `psyched-upgrade-377000`, which the current sign-in can't use). Set
+  `GV_EE_PROJECT` to use another.
+- **Earth Engine pull fixed in code (2026-12-04); the data on disk and S3 is not repaired yet.**
+  - *Shared dates.* Scenes from adjacent WRS rows on the same date shared a file name: the second
+    overwrote the first, and the metadata kept the first. In the 250-per-region pull's log this hit
+    31,139 of 338,254 scenes (9%) on 326 of 798 glaciers. For those dates the cloud cover and quality
+    the SQL filters on describe a different scene from the file. Repair: notebook 05 (it
+    repairs older folders by default) on the disk holding the set, then notebook 07 and the inference query.
+  - *Silent download failures.* geemap printed errors instead of raising: 108 scenes in
+    `ee_metadata_250.csv` have no file. The same repair fetches them.
+  - *No DEM north of 60°N.* NASADEM stops at 60°N: 66 of the 68 training glaciers reaching past it
+    have DEMs more than half empty, as does `G212558E63648N` in the committed sample; 5 of the 245
+    quality-filtered inference glaciers are past 60°N. Notebook 04 now fills from Copernicus GLO-30
+    (`GLO30_2024_1`) and re-pulls any DEM under 99% covered; checked live, `G212558E63648N` comes
+    back fully covered (1,171–3,723 m). Re-pulled training DEMs need notebook 10 rerun.
+  - *Checked live* (2026-12-04): on `G286639E49733S`, in the overlap of WRS rows 94 and 95, the
+    pull keeps the row covering the whole box on a shared date; both layouts finish cleanly and give
+    identical model input; a rerun is skipped.
+  - *Landsat 9* (late 2021 on) is now pulled, as `L9` files with Landsat 8's band layout. The model
+    never saw it in training.
+  - *Cloud over the glacier.* `metadata.scan_qa` (notebook 07) measures the share of each scene's box
+    and glacier that `QA_PIXEL` flags as cloud or cirrus. Shadow is left out: in the mountains it is
+    mostly terrain shadow, 40–55% of the box on clear Trient scenes. On Trient, a filter of under 10%
+    flagged over the glacier would keep 367 July–October scenes against the current filter's 49.
+    Check it visually before using it.
+  - *Catalogue → select → fetch, cubes, DuckDB (2026-12-04).* Notebook 05b catalogues candidate
+    scenes in Earth Engine, chooses with DuckDB and fetches only those, on the reference grid, into
+    one cube per glacier. Run live on Trient on 2026-12-04 (project `glacierview`): 1,763
+    candidates catalogued in 53 s; Earth Engine's glacier fractions match the files' to within
+    0.003 for 95% of scenes; fetched scenes in the grid's UTM zone are pixel-identical to the files,
+    and those from the neighbouring zone 98.9% (Earth Engine and rasterio break nearest-neighbour
+    ties differently; single-scene areas differ by up to 0.2 km², within per-scene noise). No
+    catalogue or cube exists in the landing zone yet.
+    DuckDB runs the committed Athena SQL locally with the same results (notebooks 06–07 end with
+    it), so the S3/Glue/Athena step is optional. The new selection rules and their Trient check:
+    `pipeline.md`, "Scene selection".
+  - *Compact layout.* `EePull(layout="compact")` writes 8 bands instead of 19. The SQL pixel-count
+    cut-off now multiplies by a fixed 19 rather than each file's band count, which changes nothing
+    for existing (all 19-band) files.
 
 **Missing, regenerable:** `areas_no_threshold.csv`, `areas_05_thresh.csv`, `areas_binary_05.csv` are
 outputs of the old inference script and are not on disk. The current `areas` run writes its
@@ -213,5 +252,6 @@ filters, so five regions appear in the output.
   `glims_18k.parquet` is in S3.
 - The current training data (above) and `filtered_training_data_summer_months_published.csv`.
   The data rebuilds from the raw training data with notebooks 09–10.
-- The retrained model's state dict and logs, `experiments/reference_grid_v2/`. The same weights are
-  on Hugging Face as `GlacierView/glacierview-unet-v2`.
+- The retrained model's state dict and logs: `experiments/reference_grid_v2/` (50 epochs) and
+  `experiments/reference_grid_v2_continued/` (30 more). The continued weights are on Hugging Face as
+  `GlacierView/glacierview-unet-v2`; the first ones are its revision `af4e662`.

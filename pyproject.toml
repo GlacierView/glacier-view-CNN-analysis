@@ -46,9 +46,16 @@ dependencies = [
     "sympy>=1.12",
     # Data acquisition
     "earthengine-api>=0.1.380",
-    "geemap>=0.30",
+    # Earth Engine downloads (earthengine.export).
+    "requests>=2.34.2",
     # [crt] lets boto3 use `aws login` sessions (login_session in ~/.aws/config).
     "boto3[crt]>=1.34",
+    # Parquet for the Athena glims_18k table (glims.write_athena_table) and the scene catalogue.
+    "pyarrow>=25.0.1",
+    # Runs the scene-selection SQL locally (glacierview.selection), in place of Athena.
+    "duckdb>=1.1",
+    # One file per glacier holding its scenes on the reference grid (glacierview.cube).
+    "h5py>=3.16",
     # Progress reporting
     "tqdm>=4.66",
     "openpyxl>=3.1.5",

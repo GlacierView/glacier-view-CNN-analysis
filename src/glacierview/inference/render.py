@@ -85,8 +85,8 @@ def write_gif(
         areas: each scene's area in km^2, shown in the frame's title.
         missing: (N, 128, 128) bool, pixels with no data before gaps were
             filled (`segment_glacier`'s ``missing``); drawn black in true colour.
-        scenes_dir, grid: the glacier's scene directory and reference grid
-            ("current" preprocessing only). With both, true colour is read from
+        scenes_dir, grid: the glacier's scene folder or cube and its reference
+            grid ("current" preprocessing only). With both, true colour is read from
             each scene file at 30 m, and every panel is drawn in the grid's
             proportions instead of the model's 128x128 square, which blurs the
             scene and distorts its shape. That true colour is the scene as the
@@ -108,7 +108,7 @@ def write_gif(
     for i in range(0, len(file_names), stride):
         frame = images[i]
         if native:
-            rgb = display.file_true_colour(Path(scenes_dir) / file_names[i], grid)
+            rgb = display.scene_true_colour(scenes_dir, file_names[i], grid)
         else:
             rgb = display.stack_true_colour(frame, None if missing is None else missing[i])
         ndsi = add_spectral_indices(torch.from_numpy(frame).permute(2, 0, 1)[None])[0, 1]

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from glacierview import bands, config, rasters
+from glacierview import bands, config, cube, rasters
 
 GAMMA = 0.7
 VISIBLE = frozenset({"blue", "green", "red"})
@@ -72,11 +72,13 @@ def scene_composite(
     gamma: float = GAMMA,
     flag_saturated: bool = False,
 ) -> np.ndarray:
-    """A composite from a whole exported scene: (19, H, W) DNs, as rasterio reads it.
+    """A composite from a whole exported scene: (bands, H, W) DNs, as rasterio reads it.
 
-    Fill (DN 0) is black; a band is saturated at DN `SATURATED_DN` and up.
+    Either layout works (`bands.band_positions`). Fill (DN 0) is black; a band is
+    saturated at DN `SATURATED_DN` and up.
     """
-    dn = np.stack([scene[bands.landsat_bands[satellite][n]] for n in names], axis=-1)
+    positions = bands.band_positions(satellite, scene.shape[0])
+    dn = np.stack([scene[positions[n]] for n in names], axis=-1)
     dn = dn.astype(float)
     low, high = bands.SR_CUTOFF_DN
     channels = np.clip((dn - low) / (high - low), 0, 1)
@@ -110,8 +112,25 @@ def file_true_colour(path: Path | str, grid: rasters.Grid, gamma: float = GAMMA)
     """
     path = Path(path)
     satellite = path.name.split("_")[2].lower()
-    indexes = [bands.landsat_bands[satellite][n] for n in TRUE_COLOUR]
-    dn = rasters.read_scene(path, indexes, grid).astype(float)  # NaN where missing
+    positions = bands.band_positions(satellite, rasters.band_count(path))
+    indexes = [positions[n] for n in TRUE_COLOUR]
+    return _dn_true_colour(rasters.read_scene(path, indexes, grid), gamma)
+
+
+def scene_true_colour(source: Path | str, file_name: str, grid: rasters.Grid,
+                      gamma: float = GAMMA) -> np.ndarray:
+    """`file_true_colour` for one scene of a glacier's folder or cube (`glacierview.cube`)."""
+    if not cube.is_cube(source):
+        return file_true_colour(Path(source) / file_name, grid, gamma)
+    with cube.Cube(source) as c:
+        if not cube.same_grid(c.grid, grid):
+            raise ValueError(f"{Path(source).name} is on another grid")
+        return _dn_true_colour(c.read(file_name, TRUE_COLOUR), gamma)
+
+
+def _dn_true_colour(dn: np.ndarray, gamma: float) -> np.ndarray:
+    """True colour from (H, W, 3) red, green, blue DNs, NaN where missing."""
+    dn = dn.astype(float)
     low, high = bands.SR_CUTOFF_DN
     channels = np.clip((dn - low) / (high - low), 0, 1)
     return composite(channels, dn >= SATURATED_DN, [True] * 3, gamma=gamma)

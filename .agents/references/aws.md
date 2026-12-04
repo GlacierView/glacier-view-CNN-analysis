@@ -28,7 +28,8 @@ Buckets with a `-gv` suffix and 2021–2022 dates (`joined-time-series-gv`, `joi
 
 ### Athena / Glue
 
-The Glue catalog lives in **us-west-1** (`glacier-view` database) even though the metadata buckets it
+Optional since December 2026: `glacierview.selection` runs the committed SQL with DuckDB over
+the local CSVs, with the same results. The Glue catalog lives in **us-west-1** (`glacier-view` database) even though the metadata buckets it
 points at are in us-east-1 — cross-region by design, both halves of the LLD's claim are true. Tables,
 all external over the prefixes above:
 

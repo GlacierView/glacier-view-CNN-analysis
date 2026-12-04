@@ -16,6 +16,7 @@ see git history. New runs should use this.
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from tqdm import tqdm
 
 from glacierview import config
 from glacierview.log import get_logger
-from glacierview.models import UNet
+from glacierview.models import UNet, load_checkpoint
 from glacierview.training.losses import (
     build_criterion,
     dice_score,
@@ -55,6 +56,11 @@ class TrainConfig:
     normalize: bool = False
     seed: int | None = 0
     num_workers: int = 0
+    #: Start from these weights instead of ImageNet's encoder: a local
+    #: checkpoint or a Hugging Face repo id (anything `load_checkpoint` takes).
+    #: The optimizer still starts fresh, so this continues a model, not a run;
+    #: `fit(resume=True)` continues a run.
+    init_weights: str | None = None
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -64,7 +70,10 @@ class TrainConfig:
 class TrainResult:
     epoch_losses: list[float] = field(default_factory=list)
     eval_losses: list[float] = field(default_factory=list)
+    #: 0-based; None if no epoch beat the starting weights.
     best_epoch: int | None = None
+    #: Eval loss of the `TrainConfig.init_weights` before any training.
+    initial_eval_loss: float | None = None
     dice: float | None = None
     jaccard: float | None = None
 
@@ -122,6 +131,33 @@ def score(model, loader, device) -> tuple[float, float]:
     return sum(dices) / n, sum(jaccards) / n
 
 
+#: Everything needed to continue a run exactly, rewritten after every epoch.
+LAST_CHECKPOINT = "last.pt"
+#: The best epoch's weights, rewritten whenever eval loss improves.
+BEST_WEIGHTS = "model.state_dict.pt"
+
+
+def _cpu_state(model) -> dict:
+    return {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+
+def _save_last(out_dir: Path, model, optimizer, epoch: int, best_loss: float,
+               result: TrainResult, cfg: TrainConfig) -> None:
+    """Write `LAST_CHECKPOINT` via a temporary file, so a crash mid-write leaves the old one."""
+    tmp = out_dir / (LAST_CHECKPOINT + ".tmp")
+    torch.save({
+        "epoch": epoch,
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "best_loss": best_loss,
+        "result": asdict(result),
+        "config": cfg.as_dict(),
+        "torch_rng": torch.get_rng_state(),
+        "python_rng": random.getstate(),
+    }, tmp)
+    tmp.replace(out_dir / LAST_CHECKPOINT)
+
+
 def fit(
     train_ds,
     eval_ds,
@@ -129,10 +165,18 @@ def fit(
     cfg: TrainConfig,
     device: torch.device,
     out_dir: Path,
+    resume: bool = False,
 ) -> tuple[UNet, TrainResult]:
-    """Train, tracking the eval set, and keep the best epoch's weights."""
+    """Train, tracking the eval set, and keep the best epoch's weights.
+
+    Every epoch writes `LAST_CHECKPOINT` to ``out_dir``: weights, optimizer
+    state, losses so far and random state. With ``resume=True`` the run in
+    ``out_dir`` picks up after its last finished epoch and carries on to
+    ``cfg.epochs`` in total, as if it had never stopped.
+    """
     if cfg.seed is not None:
         torch.manual_seed(cfg.seed)
+        random.seed(cfg.seed)
 
     loaders = {
         "train": DataLoader(train_ds, batch_size=cfg.batch_size,
@@ -143,7 +187,11 @@ def fit(
                            num_workers=cfg.num_workers),
     }
 
-    model = UNet(n_class=2, freeze_encoder=cfg.freeze_encoder).to(device)
+    # No ImageNet download when the encoder is about to be overwritten.
+    model = UNet(
+        n_class=2, freeze_encoder=cfg.freeze_encoder,
+        pretrained_encoder=cfg.init_weights is None and not resume,
+    ).to(device)
     optimizer = torch.optim.Adam(
         model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay
     )
@@ -151,9 +199,36 @@ def fit(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     result = TrainResult()
-    best_loss, best_state = float("inf"), None
+    best_loss, best_state, start = float("inf"), None, 0
 
-    for epoch in range(cfg.epochs):
+    if resume:
+        last = torch.load(out_dir / LAST_CHECKPOINT, map_location="cpu", weights_only=False)
+        changed = {k: (v, cfg.as_dict()[k]) for k, v in last["config"].items()
+                   if k not in ("epochs", "init_weights") and cfg.as_dict().get(k) != v}
+        if changed:
+            logger.warning("resuming with different settings (was, now): %s", changed)
+        model.load_state_dict(last["model"])
+        optimizer.load_state_dict(last["optimizer"])
+        result = TrainResult(**last["result"])
+        best_loss, start = last["best_loss"], last["epoch"] + 1
+        best_path = out_dir / BEST_WEIGHTS
+        if best_path.exists():
+            best_state = torch.load(best_path, map_location="cpu", weights_only=True)
+        torch.set_rng_state(last["torch_rng"])
+        random.setstate(last["python_rng"])
+        logger.info("resuming %s after epoch %d (best eval loss %.4f)",
+                    out_dir, start, best_loss)
+    elif cfg.init_weights:
+        model.load_state_dict(load_checkpoint(cfg.init_weights, "cpu").state_dict())
+        # The starting weights are the bar to beat, so the run can't keep an
+        # epoch that is worse than what it started from.
+        best_loss = evaluate_loss(model, loaders["eval"], criterion, device, cfg.loss)
+        result.initial_eval_loss = best_loss
+        best_state = _cpu_state(model)
+        torch.save(best_state, out_dir / BEST_WEIGHTS)
+        logger.info("starting from %s (eval loss %.4f)", cfg.init_weights, best_loss)
+
+    for epoch in range(start, cfg.epochs):
         if cfg.unfreeze_after_epoch is not None and epoch > cfg.unfreeze_after_epoch:
             for param in model.resnet.parameters():
                 param.requires_grad = True
@@ -173,14 +248,19 @@ def fit(
         # not whatever the last epoch happened to produce.
         if eval_loss < best_loss:
             best_loss, result.best_epoch = eval_loss, epoch
-            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            best_state = _cpu_state(model)
             # Written as it improves, so a run that dies partway keeps its best epoch.
-            torch.save(best_state, out_dir / "model.state_dict.pt")
+            torch.save(best_state, out_dir / BEST_WEIGHTS)
         (out_dir / "progress.json").write_text(json.dumps(asdict(result), indent=2))
+        _save_last(out_dir, model, optimizer, epoch, best_loss, result, cfg)
 
     if best_state is not None:
         model.load_state_dict(best_state)
-        logger.info("restored epoch %d (eval loss %.4f)", result.best_epoch + 1, best_loss)
+        if result.best_epoch is None:
+            logger.info("no epoch beat the starting weights (eval loss %.4f); kept them",
+                        best_loss)
+        else:
+            logger.info("restored epoch %d (eval loss %.4f)", result.best_epoch + 1, best_loss)
 
     result.dice, result.jaccard = score(model, loaders["test"], device)
     logger.info("test Dice %.4f  Jaccard %.4f", result.dice, result.jaccard)

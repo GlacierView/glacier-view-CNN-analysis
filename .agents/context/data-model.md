@@ -9,6 +9,8 @@ src/earth_engine/data/
   ee_landing_zone/<data_label>/
     landsat/<glims_id>/<glims_id>_<date>_<L5|L7|L8>_C02_T1_L2_SR.tif
     landsat/<glims_id>/meta_data/metadata_list_l{5,7,8}   # raw EE getInfo() blobs
+    catalogue/<glims_id>.parquet                         # every candidate scene (notebook 05b)
+    cubes/<glims_id>.h5                                  # chosen scenes on the reference grid
     dems/<glims_id>_NASADEM.tif
     logs/log_<name>.log
   processed_metadata/<data_label>/*.csv                    # relationalized metadata
@@ -50,6 +52,11 @@ script. Two pipelines exist (`--preprocessing current|published`); the module do
   filename** (`{glims_id}_{date}_{L5|L7|L8}_C02_T1_L2_SR.tif`), returning the bands in
   `COMMON_BANDS` order. Filenames are load-bearing; inference also parses the date from token 1.
 - Everything is resized to 128×128 before the model and resized back afterwards for area.
+- **Cubes** (`glacierview.cube`) hold a glacier's scenes already on its reference grid: `dn` uint16
+  (scene, band, y, x) for the six `COMMON_BANDS` and `qa_pixel`, 0 where missing, plus each scene's
+  per-scene file name (still load-bearing: date and satellite come from it) and Earth Engine id.
+  Values are Collection 2 DNs, as in the files, and `prepare_glacier_stack` gives the same stack from
+  a cube as from the folder it was packed from. Written as `.h5.part` and renamed when complete.
 
 Two steps the paper documents that are easy to miss in the code:
 

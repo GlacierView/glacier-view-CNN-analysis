@@ -28,7 +28,7 @@ from (
                 , eem.spacecraft_id
                 , cast(eem.src_date as timestamp) as src_date
                 , month(cast(eem.src_date as timestamp)) as month_number
-                , ia.height_in_pixels*ia.width_in_pixels*num_of_bands as num_pixels
+                , ia.height_in_pixels*ia.width_in_pixels*19 as num_pixels -- 19, a full export's band count, so the size cut-off means the same for compact exports
                 , ia.no_data_pixel_count
                 , ia.zero_pixel_count
                 , cast(ia.zero_pixel_count as decimal(38,19))/(ia.height_in_pixels*ia.width_in_pixels*num_of_bands) as percentage_zero_pixels

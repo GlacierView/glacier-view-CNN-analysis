@@ -76,9 +76,11 @@ REGION_ROLLUP = {
 }
 
 
-def read_inventory(path: Path | None = None) -> gpd.GeoDataFrame:
-    """The full GLIMS polygon inventory."""
-    return gpd.read_file(path or config.glims_inventory_path())
+def read_inventory(path: Path | None = None, **kwargs) -> gpd.GeoDataFrame:
+    """The full GLIMS polygon inventory. ``kwargs`` go to `geopandas.read_file`,
+    e.g. ``columns=["glac_id", "line_type"], where="line_type = 'glac_bound'"``
+    (a ``where`` column must be among ``columns``)."""
+    return gpd.read_file(path or config.glims_inventory_path(), **kwargs)
 
 
 def read_selection(path: Path | None = None) -> gpd.GeoDataFrame:

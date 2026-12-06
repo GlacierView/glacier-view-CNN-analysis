@@ -13,6 +13,7 @@ import torchvision.transforms.functional as TF
 from skimage import io
 from torch.utils.data import Dataset
 
+from glacierview import config
 from glacierview.log import get_logger
 from glacierview.models import IN_CHANNELS
 from glacierview.preprocess import add_spectral_indices
@@ -67,7 +68,7 @@ def build_manifest(
     for path in sorted(masks_dir.iterdir()):
         if path.suffix != ".tif" or path.name.startswith("."):
             continue
-        if io.imread(path).var() > MIN_MASK_VARIANCE:
+        if (io.imread(path) == 1).var() > MIN_MASK_VARIANCE:  # ignore (255) isn't an outline
             masks[glims_id(path.name)] = path.name
         else:
             blank += 1
@@ -224,7 +225,7 @@ class TileDataset(Dataset):
     def _origin(self, label: np.ndarray) -> tuple[int, int]:
         h, w = label.shape
         tile = self.tile
-        glacier = np.flatnonzero(label)
+        glacier = np.flatnonzero(label == 1)
         if self.random_crop and (glacier.size == 0 or random.random() < 0.5):
             return random.randint(0, h - tile), random.randint(0, w - tile)
         if self.random_crop:
@@ -251,5 +252,9 @@ class TileDataset(Dataset):
         label = torch.from_numpy(np.ascontiguousarray(label[:, y:y + tile, x:x + tile]))
         image = add_spectral_indices(image.unsqueeze(0))[0]
         if self.augment:
-            image, label = augment_pair(image, label)
+            # Flip and blur the ignore mask with the label, as a second channel,
+            # so the blur can't turn 255 into a class index.
+            ignore = (label == config.MASK_IGNORE).float()
+            image, both = augment_pair(image, torch.cat([label * (1 - ignore), ignore]))
+            label = torch.where(both[1:] > 0, float(config.MASK_IGNORE), both[:1])
         return image, label

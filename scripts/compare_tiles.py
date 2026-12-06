@@ -8,14 +8,19 @@ is the truth for every model:
   its probabilities are resized back to the 30 m grid, as inference does;
 - the tile model sees the 30 m pair, in tiles (`tiles.predict_grid`).
 
-Reported per glacier: Dice at 30 m and the area error. Glaciers are grouped
-by how much the 128x128 resize squeezes them (grid pixels per model pixel):
-below 1 the whole-glacier model sees them magnified, above 1 squeezed.
+Reported per glacier: Dice at 30 m and the area error, for each model's ice
+as predicted and after `tiles.attribute`, which keeps only the ice nearer the
+target's GLIMS outline than any other glacier's (the outlines of
+`config.neighbour_training_set_dir`). A model trained with neighbours ignored
+needs it; the others are scored with it too, for comparison. Glaciers are
+grouped by how much the 128x128 resize squeezes them (grid pixels per model
+pixel): below 1 the whole-glacier model sees them magnified, above 1 squeezed.
 
 usage: uv run python scripts/compare_tiles.py \\
            --model v2-first=experiments/reference_grid_v2/model.state_dict.pt \\
            --model v2=experiments/reference_grid_v2_continued/model.state_dict.pt \\
-           --tiles tiles=experiments/tiles_v1/model.state_dict.pt --out results.csv
+           --tiles tiles=experiments/tiles_v1/model.state_dict.pt \\
+           --tiles tiles-v2=experiments/tiles_v2_neighbours/model.state_dict.pt --out results.csv
 """
 
 from __future__ import annotations
@@ -36,6 +41,8 @@ from glacierview.training import build_manifest
 
 #: Grid pixels per model pixel at which the groups split.
 SQUEEZE_BINS = [0, 0.5, 1, 4, np.inf]
+#: Suffix of a model's scores after attribution.
+ATTRIBUTED = "+nearest"
 
 
 def dice(pred: np.ndarray, truth: np.ndarray) -> float:
@@ -97,14 +104,17 @@ def main() -> int:
                   "truth_km2": truth.sum() * config.KM2_PER_PIXEL,
                   "unseen": glims_id not in published}
         image128 = resized_input(row.img)
+        outlines = tifffile.imread(config.neighbour_training_set_dir() / row.mask)
+        cell = tiles.target_cell(outlines.reshape(truth.shape))
         for name, (kind, model) in models.items():
             if kind == "tiles":
                 prob = tiles.predict_grid(model, image, device).numpy()
             else:
                 prob = whole_glacier_prob(model, image128, truth.shape, device)
             pred = prob > config.PROB_THRESHOLD
-            record[f"dice_{name}"] = dice(pred, truth)
-            record[f"area_err_{name}"] = (pred.sum() - truth.sum()) * config.KM2_PER_PIXEL
+            for key, ice in ((name, pred), (name + ATTRIBUTED, pred & cell)):
+                record[f"dice_{key}"] = dice(ice, truth)
+                record[f"area_err_{key}"] = (ice.sum() - truth.sum()) * config.KM2_PER_PIXEL
         records.append(record)
     frame = pd.DataFrame(records)
     if args.out:
@@ -112,28 +122,28 @@ def main() -> int:
 
     labels = ["< 0.5 (magnified >1.4x)", "0.5-1", "1-4", "> 4 (squeezed >2x)"]
     frame["group"] = pd.cut(frame["squeeze"], SQUEEZE_BINS, labels=labels)
-    names = list(models)
-    summary = frame.groupby("group", observed=True).agg(
-        glaciers=("glims_id", "size"), **{f"Dice {n}": (f"dice_{n}", "mean") for n in names})
-    summary.loc["all"] = [len(frame), *[frame[f"dice_{n}"].mean() for n in names]]
     unseen = frame[frame["unseen"]]
-    summary.loc["unseen by the published model"] = [
-        len(unseen), *[unseen[f"dice_{n}"].mean() for n in names]]
-    print(f"Mean per-glacier Dice at 30 m, {args.split} split\n")
-    print(summary.round(4).to_string())
-    print("\nMedian |area error| / GLIMS area")
-    for n in names:
-        rel = frame[f"area_err_{n}"].abs() / frame["truth_km2"]
-        rel = rel.groupby(frame["group"], observed=True)
-        print(f"  {n:10s}", "  ".join(f"{g}: {v:.1%}" for g, v in rel.median().items()))
-    if len(names) >= 2:
+    for title, suffix in (("as predicted", ""), ("after attribution", ATTRIBUTED)):
+        names = [n + suffix for n in models]
+        summary = frame.groupby("group", observed=True).agg(
+            glaciers=("glims_id", "size"), **{n: (f"dice_{n}", "mean") for n in names})
+        summary.loc["all"] = [len(frame), *[frame[f"dice_{n}"].mean() for n in names]]
+        summary.loc["unseen by the published model"] = [
+            len(unseen), *[unseen[f"dice_{n}"].mean() for n in names]]
+        print(f"\nMean per-glacier Dice at 30 m, {args.split} split, {title}\n")
+        print(summary.round(4).to_string())
+        print("\nMedian area error / GLIMS area (signed)")
+        for n in names:
+            rel = (frame[f"area_err_{n}"] / frame["truth_km2"]).groupby(
+                frame["group"], observed=True).median()
+            print(f"  {n:20s}", "  ".join(f"{g}: {v:+.1%}" for g, v in rel.items()))
         rng = np.random.default_rng(0)
         base = names[0]
         for n in names[1:]:
             d = (frame[f"dice_{n}"] - frame[f"dice_{base}"]).to_numpy()
             boots = [d[rng.integers(0, len(d), len(d))].mean() for _ in range(10000)]
             lo, hi = np.percentile(boots, [2.5, 97.5])
-            print(f"\n{n} - {base}: {d.mean():+.4f} Dice (95% {lo:+.4f} to {hi:+.4f}); "
+            print(f"{n} - {base}: {d.mean():+.4f} Dice (95% {lo:+.4f} to {hi:+.4f}); "
                   f"better on {(d > 0.005).sum()}, worse on {(d < -0.005).sum()} of {len(d)}")
     return 0
 

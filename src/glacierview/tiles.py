@@ -15,12 +15,19 @@ Here the grid stays at 30 m (``preprocessing="tiles"``):
   blends their probabilities with weights that fall off towards each tile's
   edge (`predict_grid`), so seams don't show. Areas are counted straight on
   the 30 m grid.
+- **Attribution.** A model trained with neighbouring glaciers ignored
+  (`training.mark_neighbours`) calls their ice ice too, so its ice is shared out
+  before it is counted: each pixel goes to the glacier whose GLIMS outline is
+  nearest, and only the target's is kept (`attribute`).
 """
 
 from __future__ import annotations
 
 import numpy as np
 import torch
+from scipy import ndimage
+
+from glacierview import config
 
 TILE = 128
 #: Pixels shared by neighbouring tiles at inference.
@@ -81,3 +88,24 @@ def predict_series(model, inputs: torch.Tensor, device, tile: int = TILE,
 def predict_grid(model, image: torch.Tensor, device, **kwargs) -> torch.Tensor:
     """`predict_series` for one (C, H, W) image, as (H, W)."""
     return predict_series(model, image.unsqueeze(0), device, **kwargs)[0, 0]
+
+
+def target_cell(outlines: np.ndarray, target: int = 1) -> np.ndarray:
+    """The pixels nearer the target glacier's outline than any other glacier's.
+
+    ``outlines`` labels the grid ``target`` inside the target's GLIMS outline,
+    `config.MASK_IGNORE` inside any other glacier's and 0 elsewhere, as
+    `training.mark_neighbours` writes it. Inside an outline a pixel is that
+    glacier's; outside every outline it goes to the nearest. With no other
+    glacier on the grid, the cell is the whole grid.
+    """
+    others = outlines == config.MASK_IGNORE
+    if not others.any():
+        return np.ones(outlines.shape, dtype=bool)
+    _, (rows, cols) = ndimage.distance_transform_edt(outlines == 0, return_indices=True)
+    return outlines[rows, cols] == target
+
+
+def attribute(ice: np.ndarray, outlines: np.ndarray, target: int = 1) -> np.ndarray:
+    """The target's share of ``ice`` (..., H, W): the ice in its `target_cell`."""
+    return ice & target_cell(outlines, target)

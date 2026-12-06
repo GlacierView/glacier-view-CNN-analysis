@@ -10,11 +10,21 @@ Each runs on the preprocessing it was trained on:
     original   GlacierView/glacierview-unet                   published
     v2-first   GlacierView/glacierview-unet-v2 @ af4e662      current
     v2         GlacierView/glacierview-unet-v2 @ 8b6e44a      current
+    tiles      experiments/tiles_v1/model.state_dict.pt       tiles
+    tiles-v2   experiments/tiles_v2_neighbours/...            tiles, then attribution
 
-The Hub ids are pinned to a commit, so a cache always matches the weights its
-label names.
+The Hub ids are pinned to a commit, and a local checkpoint is identified by
+its SHA-256, so a cache always matches the weights its label names.
 
-The two pipelines don't share a grid. "published" works on each scene's own
+"tiles" is the current pipeline kept at the reference grid's 30 m instead of
+resized to 128x128 (`glacierview.tiles`). It reads the same scenes as
+"current" and smooths them with the same sigma, and its areas are counted on
+the same grid, so `--models v2 tiles` compares the two models and nothing else.
+"tiles-v2" was trained with neighbouring glaciers ignored, so it calls their
+ice ice too; before its areas are counted, each pixel goes to the glacier whose
+GLIMS outline is nearest and only the target's is kept (`tiles.attribute`).
+
+The current and published pipelines don't share a grid. "published" works on each scene's own
 grid, so its mask is resized back to the scene and reprojected onto the
 glacier's reference grid. That lets both masks be drawn over the same 30 m
 true colour. Areas are measured as each pipeline measures them, before
@@ -25,7 +35,8 @@ default is the pipeline's (`config.TIME_SMOOTHING_SIGMA`). The published
 pipeline always smooths with 20. Away from the default, the chart also shows
 v2 at the default sigma as faint dots, for comparison.
 
-Scenes come from the local landing zone, from the committed sample for
+Scenes come from the local landing zone (a glacier's scene folder, or its
+cube if no model needs the published pipeline), from the committed sample for
 Trient, or else from S3 (`s3_stage`, which deletes them afterwards). Each
 glacier's results are cached next to its GIF, as ``<glims_id>.npz``, with
 ``_sigma<N>`` added away from the default sigma and the model keys added
@@ -40,11 +51,14 @@ scripts/run_inference_250.sh needs):
     uv run python scripts/compare_models_gif.py --sigma 20
     uv run python scripts/compare_models_gif.py --glims-ids G007026E45991N --sigma 20 \
         --models original v2-first v2
+    uv run python scripts/compare_models_gif.py --glims-ids G007026E45991N --models v2 tiles
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
+import hashlib
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,7 +76,7 @@ import torchvision
 from PIL import Image
 from rasterio.warp import Resampling, reproject
 
-from glacierview import config, display, glims, rasters
+from glacierview import config, display, glims, rasters, tiles
 from glacierview.inference import s3_stage
 from glacierview.inference.predict import (
     AREA_VARIANTS,
@@ -74,12 +88,13 @@ from glacierview.inference.predict import (
 )
 from glacierview.log import configure, get_logger
 from glacierview.preprocess import prepare_glacier_stack, prepare_glacier_stack_published
-from glacierview.training import rasterize_outline
+from glacierview.training import mark_neighbours, rasterize_outline
 
 logger = get_logger("compare_models_gif")
 
-REPO = Path(__file__).resolve().parent.parent
-OUT_DIR = REPO / "src/segmentation/gifs/model_comparison"
+#: Checkpoints named by path are found here; set GV_REPO_ROOT to run from a worktree.
+REPO = config.REPO_ROOT
+OUT_DIR = config.outputs_dir() / "gifs/model_comparison"
 
 #: Trient, then the longest record in each other region of the quality-filtered list.
 DEFAULT_GLACIERS = [
@@ -99,9 +114,11 @@ class Model:
     colour: str
     label: str
     note: str
+    #: Keep only the ice nearest the target's outline (`tiles.attribute`).
+    attribute: bool = False
 
 
-#: Colours are slots 1 to 3 of the dataviz reference palette, in its validated
+#: Colours are slots 1 to 4 of the dataviz reference palette, in its validated
 #: order, and stay with the model whichever others are shown.
 PRESETS = {m.key: m for m in [
     Model("original", "GlacierView/glacierview-unet", "published", "#f47230",
@@ -110,8 +127,18 @@ PRESETS = {m.key: m for m in [
           "current", "#00b894", "v2, first", "50 epochs, af4e662"),
     Model("v2", "GlacierView/glacierview-unet-v2@8b6e44a054302fe603384632cb3f953c1b9e0451",
           "current", "#257de0", "v2", "+30 epochs, 8b6e44a"),
+    Model("tiles", "experiments/tiles_v1/model.state_dict.pt",
+          "tiles", "#f2a600", "Tiles", "30 m tiles, tiles_v1"),
+    Model("tiles-v2", "experiments/tiles_v2_neighbours/model.state_dict.pt",
+          "tiles", "#ee7fac", "Tiles v2", "neighbours ignored, tiles_v2", attribute=True),
 ]}
 DEFAULT_MODELS = ("original", "v2")
+#: How each panel names the pipeline its model ran on.
+PIPELINE_LABELS = {
+    "published": "published pipeline",
+    "current": "current, 128x128",
+    "tiles": "current, 30 m tiles",
+}
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 SIGMA = "\N{GREEK SMALL LETTER SIGMA}"
 
@@ -132,6 +159,26 @@ def cache_path(glims_id: str, sigma: float, models: list[Model]) -> Path:
     return output_stem(glims_id, sigma, models).with_suffix(".npz")
 
 
+def local_checkpoint(model: Model) -> Path | None:
+    """The checkpoint file, for a model whose checkpoint is a path in the repo."""
+    path = REPO / model.checkpoint
+    return path if path.is_file() else None
+
+
+@functools.cache
+def checkpoint_id(model: Model) -> str:
+    """What the cache records for a model's weights: the pinned Hub id, or a
+    local file's path and SHA-256, since a training run rewrites its file."""
+    path = local_checkpoint(model)
+    if path is None:
+        return model.checkpoint
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return f"{model.checkpoint}#sha256:{digest.hexdigest()[:16]}"
+
+
 def cache_is_current(path: Path, models: list[Model]) -> bool:
     """True if ``path`` exists and was made with the weights each model names.
 
@@ -141,17 +188,32 @@ def cache_is_current(path: Path, models: list[Model]) -> bool:
         return False
     with np.load(path) as data:
         return all(f"checkpoint_{m.key}" in data
-                   and str(data[f"checkpoint_{m.key}"]) == m.checkpoint for m in models)
+                   and str(data[f"checkpoint_{m.key}"]) == checkpoint_id(m) for m in models)
 
 
-def local_dirs(glims_id: str) -> tuple[Path, Path] | None:
-    """The glacier's scene directory and DEM if already on disk, else None."""
-    for root in (config.DATA_ROOT, config.SAMPLE_INFERENCE_ROOT):
+def local_dirs(glims_id: str, cube_ok: bool) -> tuple[Path, Path] | None:
+    """The glacier's scene directory (or, if ``cube_ok``, its cube) and DEM if
+    already on disk, else None."""
+    roots = (config.DATA_ROOT, config.SAMPLE_INFERENCE_ROOT)
+    for root in roots:
         scenes = config.glacier_dir(glims_id, root=root)
         dem = config.dem_path(glims_id, root=root)
         if dem.exists() and len(list(scenes.glob("*.tif"))) > 1:
             return scenes, dem
+    for root in roots if cube_ok else ():
+        dem = config.dem_path(glims_id, root=root)
+        if dem.exists() and config.cube_path(glims_id, root=root).exists():
+            return config.cube_path(glims_id, root=root), dem
     return None
+
+
+def neighbour_cell(glims_id: str, grid: rasters.Grid, outline) -> np.ndarray:
+    """The pixels nearer the glacier's GLIMS outline than any other glacier's."""
+    inventory = glims.read_inventory(columns=["glac_id", "line_type"],
+                                     where="line_type = 'glac_bound'")
+    inventory = inventory[inventory.geometry.notna() & ~inventory.geometry.is_empty]
+    label = rasterize_outline(grid, outline)
+    return tiles.target_cell(mark_neighbours(label, grid, inventory, glims_id))
 
 
 def segment(glims_id: str, scenes: Path, dem: Path, models: list[Model], loaded: dict,
@@ -184,6 +246,31 @@ def segment(glims_id: str, scenes: Path, dem: Path, models: list[Model], loaded:
         del inputs
     del stack
 
+    tiled = [m for m in models if m.preprocessing == "tiles"]
+    if tiled:
+        stack, names_30m, grid_30m = prepare_glacier_stack(
+            scenes, dem, filtered_file_path=file_list, dim=None
+        )
+        if names_30m != names or grid_30m.shape != grid.shape:
+            raise RuntimeError(f"{glims_id}: the tiles pipeline read other scenes or another grid")
+        smoothed = smooth_stack(stack, "tiles", sigma=sigma)
+        del stack
+        inputs = model_inputs(smoothed, "tiles")
+        del smoothed
+        selection = glims.read_selection().drop_duplicates("glac_id").set_index("glac_id")
+        cell = None
+        for m in tiled:
+            p = predict_probabilities(loaded[m.key], inputs, device, preprocessing="tiles")
+            if m.attribute:
+                if cell is None:
+                    cell = neighbour_cell(glims_id, grid, selection.geometry[glims_id])
+                    extra["cell"] = cell.astype(np.uint8)
+                p = p * torch.from_numpy(cell)
+            sizes = [grid.shape] * len(names)
+            areas[m.key] = np.array(areas_km2(AREA_VARIANTS["binary"](p), sizes))
+            probs[m.key] = p[:, 0].numpy()
+        del inputs
+
     published = [m for m in models if m.preprocessing == "published"]
     if published:
         stack, names_pub, sizes = prepare_glacier_stack_published(
@@ -204,7 +291,7 @@ def segment(glims_id: str, scenes: Path, dem: Path, models: list[Model], loaded:
             ])
         del inputs
 
-    rgb = [(display.file_true_colour(scenes / name, grid) * 255).astype(np.uint8)
+    rgb = [(display.scene_true_colour(scenes, name, grid) * 255).astype(np.uint8)
            for name in names]
     outline = glims.read_selection().set_index("glac_id").geometry
     outline = outline[~outline.index.duplicated()]
@@ -213,7 +300,7 @@ def segment(glims_id: str, scenes: Path, dem: Path, models: list[Model], loaded:
         **extra,
         **{f"p_{k}": v.astype(np.float16) for k, v in probs.items()},
         **{f"areas_{k}": v for k, v in areas.items()},
-        **{f"checkpoint_{m.key}": m.checkpoint for m in models},
+        **{f"checkpoint_{m.key}": checkpoint_id(m) for m in models},
         sigma=sigma,
         rgb=np.stack(rgb),
         dates=np.array([d.strftime("%Y-%m-%d") for d in dates_from_filenames(names)]),
@@ -289,9 +376,13 @@ def compose(glims_id: str, info: pd.Series, models: list[Model], sigma: float,
             prob = data[f"p_{m.key}"][i].astype(np.float32)
             ax.contourf(prob, levels=[config.PROB_THRESHOLD, 1.01], colors=[m.colour], alpha=0.22)
             _outline(ax, prob, m.colour)
+            if m.attribute and "cell" in data:
+                # The edge of the share kept: ice beyond it is nearer another glacier.
+                ax.contour(data["cell"], levels=[0.5], colors=["white"], linewidths=0.8,
+                           linestyles=":", alpha=0.8)
+            pipeline = PIPELINE_LABELS[m.preprocessing] + (", attributed" if m.attribute else "")
             _panel(ax, f"{m.label} ({m.note})",
-                   f"{m.preprocessing} pipeline, {SIGMA} = {sigmas[m.key]:g}    "
-                   f"{areas[m.key][i]:.2f} km²")
+                   f"{pipeline}, {SIGMA} = {sigmas[m.key]:g}    {areas[m.key][i]:.2f} km²")
 
         ax = fig.add_subplot(spec[1, :])
         ax.axhline(glims_km2, color=MUTED, linewidth=1, linestyle=(0, (4, 3)),
@@ -399,10 +490,12 @@ def main() -> int:
             device = torch.device("mps")
         else:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        loaded = {m.key: load_checkpoint(m.checkpoint, device) for m in models}
+        loaded = {m.key: load_checkpoint(str(local_checkpoint(m) or m.checkpoint), device)
+                  for m in models}
 
         for glims_id in todo:
-            found = local_dirs(glims_id)
+            found = local_dirs(glims_id, cube_ok=all(m.preprocessing != "published"
+                                                     for m in models))
             if found:
                 segment(glims_id, *found, models, loaded, device, args.sigma)
                 continue

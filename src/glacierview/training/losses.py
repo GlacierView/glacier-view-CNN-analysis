@@ -16,6 +16,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from glacierview import config
+
 
 def make_one_hot(labels: torch.Tensor, num_classes: int) -> torch.Tensor:
     """Convert a class-index tensor [N, 1, *] to one-hot [N, num_classes, *]."""
@@ -91,7 +93,7 @@ def build_criterion(name: str):
     """Map a loss name to a callable. ``combo`` sums cross-entropy and Dice."""
     match name:
         case "ce":
-            return nn.CrossEntropyLoss()
+            return nn.CrossEntropyLoss(ignore_index=config.MASK_IGNORE)
         case "dice":
             return BinaryDiceLoss()
         case "mse":

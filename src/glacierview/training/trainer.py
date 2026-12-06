@@ -128,6 +128,8 @@ def score(model, loader, device) -> tuple[float, float]:
         logits = model(imgs.to(device))
         preds = (torch.softmax(logits, dim=1)[:, 1] > config.PROB_THRESHOLD).float()
         target = segs.to(device).squeeze(1)
+        valid = target != config.MASK_IGNORE
+        preds, target = preds * valid, torch.where(valid, target, 0)
         dices.append(dice_score(preds, target))
         jaccards.append(jaccard_index(preds, target))
     n = max(len(dices), 1)

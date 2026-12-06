@@ -17,6 +17,8 @@ import geopandas as gpd
 import numpy as np
 from PIL import Image
 from rasterio.features import rasterize
+from rasterio.transform import array_bounds
+from shapely.geometry import box
 from shapely.geometry.base import BaseGeometry
 
 from glacierview import config
@@ -37,6 +39,31 @@ def rasterize_outline(
         [shape], out_shape=grid.shape, transform=grid.transform,
         fill=0, default_value=1, dtype="int32",
     )
+
+
+def mark_neighbours(
+    label: np.ndarray, grid: raster_io.Grid, outlines: gpd.GeoDataFrame, glims_id: str
+) -> np.ndarray:
+    """``label`` with every non-glacier pixel inside another glacier's outline set
+    to `config.MASK_IGNORE`.
+
+    ``outlines`` is the GLIMS inventory's ``glac_bound`` polygons (EPSG:4326)
+    with a ``glac_id`` column; every outline of ``glims_id`` itself, from any
+    date, is left out. Target pixels (1) are never changed, so a glacier
+    complex drawn around the target only marks the ice around it.
+    """
+    bounds = gpd.GeoSeries([box(*array_bounds(*grid.shape, grid.transform))], crs=grid.crs)
+    area = bounds.to_crs(outlines.crs).iloc[0]
+    hits = outlines.iloc[outlines.sindex.query(area, predicate="intersects")]
+    hits = hits[hits["glac_id"] != glims_id]
+    out = label.copy()
+    if hits.empty:
+        return out
+    shapes = [g for g in hits.geometry.to_crs(grid.crs) if g is not None and not g.is_empty]
+    neighbours = rasterize(shapes, out_shape=grid.shape, transform=grid.transform,
+                           fill=0, default_value=1, dtype="uint8")
+    out[(neighbours == 1) & (label == 0)] = config.MASK_IGNORE
+    return out
 
 
 def build_training_pair(

@@ -93,6 +93,10 @@ PUBLISHED_TIME_SMOOTHING_SIGMA = 20
 COMMON_BANDS = ("blue", "green", "red", "nir", "swir", "thermal")
 #: Added to both sides of the index ratios to avoid dividing by zero.
 INDEX_EPSILON = 1e-4
+#: Mask value for pixels the loss skips: outside the target glacier but inside
+#: another glacier's GLIMS outline (`training.build.mark_neighbours`). A tile
+#: can't tell the target's ice from a neighbour's, so it isn't taught to.
+MASK_IGNORE = 255
 
 
 # --------------------------------------------------------------------------- #
@@ -216,6 +220,15 @@ def native_training_set_dir() -> Path:
     `glacierview train --tiles` takes random 128x128 crops of it.
     """
     return training_data_dir() / "processed_training_data_native"
+
+
+def neighbour_training_set_dir() -> Path:
+    """`native_training_set_dir` with neighbouring glaciers marked `MASK_IGNORE` in the masks.
+
+    ``images/`` links to the native set's; only ``masks/`` differ
+    (scripts/build_neighbour_masks.py).
+    """
+    return training_data_dir() / "processed_training_data_native_neighbours"
 
 
 def published_masks_dir() -> Path:

@@ -81,7 +81,6 @@ with selected_glaciers as (
                 and num_pixels > 50000
                 and no_data_pixel_count = 0
                 and percentage_zero_pixels < 0.1
-                and geog_area != 'Canada' -- this will perfectly exclude glaciers on Ellesmere Island which is too far north for DEMs
         )
         where
             rank_score = 1
@@ -143,7 +142,6 @@ from (
         and num_pixels > 50000
         and no_data_pixel_count = 0
         and percentage_zero_pixels < 0.1
-        and geog_area != 'Canada' -- this will perfectly exclude glaciers on ellesmere island which is too far north for DEMs
 ) images
 join selected_glaciers sg on
     images.glims_id = sg.glims_id

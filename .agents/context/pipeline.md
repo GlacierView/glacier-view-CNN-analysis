@@ -75,7 +75,7 @@ The old per-file filters date from the published pipeline and no longer fit the 
 52,059 such chips that passed everything else, and 2,073 of 2012's 2,337), though the current
 pipeline fills gaps from nearby dates; `no_data_pixel_count = 0` removed nothing; `cloud_cover < 5`
 judged the whole 185 km scene; `num_pixels > 50,000` measured the box, the same for every scene of a
-glacier. `select_scenes.sql` keeps image quality 9, 1984-11-01 on and no Canada, and replaces the
+glacier. `select_scenes.sql` keeps image quality 9 and 1984-11-01 on (no longer excluding Canada, since 2026-12-08), and replaces the
 rest (`selection.SELECT_DEFAULTS`): under 5% of the glacier's valid pixels flagged cloudy, at least
 70% of the glacier holding data, scene cloud under 50%, and July–October (January–April south)
 instead of May–October.

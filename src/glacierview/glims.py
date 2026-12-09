@@ -37,10 +37,11 @@ EXCLUDED_REGIONS = (
     "Antarctic Peninsula",
     "Various (NSIDC)",
 )
-#: Regions the training and inference SQL leave out (``geog_area != 'Canada'``). GLIMS's
+#: Regions the paper's training and inference SQL left out (``geog_area != 'Canada'``). GLIMS's
 #: "Canada" centre holds only high-Arctic glaciers (80.6-83.1 N, Ellesmere Island), too far
-#: north for NASADEM.
-INFERENCE_EXCLUDED_REGIONS = ("Canada",)
+#: north for NASADEM. The SQL includes them since 2026-12-08, when DEMs north of 60 N are filled
+#: from Copernicus GLO-30; this only reproduces the paper's figures.
+PAPER_EXCLUDED_REGIONS = ("Canada",)
 #: How much to pad a glacier's envelope, so the scene shows its surroundings.
 BBOX_SCALE = 1.1
 

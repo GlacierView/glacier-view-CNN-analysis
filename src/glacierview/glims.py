@@ -14,6 +14,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
+import shapely
 from shapely import affinity
 from shapely.geometry.base import BaseGeometry
 
@@ -105,18 +106,70 @@ def recent_regional_outlines(inventory: pd.DataFrame) -> pd.DataFrame:
     return selected
 
 
+def _repair(geometry: BaseGeometry) -> BaseGeometry:
+    """A valid version of a GLIMS outline, covering what rasterising the original covers.
+
+    About 2,500 recent outlines self-intersect. The "structure" method keeps
+    each ring's interior as drawn; the default "linework" method can fill holes
+    (nunataks) or drop lobes, changing some masks by over 50%. A dozen outlines
+    have a hole larger than their shell, which "structure" empties; those fall
+    back to "linework", keeping its polygons only.
+    """
+    if geometry.is_valid:
+        return geometry
+    repaired = shapely.make_valid(geometry, method="structure", keep_collapsed=False)
+    if not repaired.is_empty:
+        return repaired
+    linework = shapely.make_valid(geometry)
+    if linework.geom_type != "GeometryCollection":
+        return linework
+    polygons = [g for g in linework.geoms if g.geom_type in ("Polygon", "MultiPolygon")]
+    return shapely.union_all(polygons)
+
+
+def latest_outlines(outlines: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Each glacier's latest outline, whole: one row per ``glac_id``.
+
+    GLIMS can draw one analysis as several polygons, each a row with the same
+    ``anlys_id`` and the analysis's total ``db_area``; they are merged into one
+    geometry first, so no glacier is reduced to one of its pieces. The analysis
+    kept is the one with the latest ``src_date``, then the latest
+    ``anlys_time`` (same-date resubmissions), then the highest ``anlys_id``.
+    Pass ``glac_bound`` rows only. Invalid (self-intersecting) polygons are
+    repaired with `_repair`. A missing ``anlys_time`` or
+    ``anlys_id`` counts as the oldest, and rows without ``anlys_id`` are never merged.
+    """
+    outlines = outlines.assign(geometry=outlines.geometry.map(_repair))
+    pieces = outlines.duplicated(["glac_id", "anlys_id"], keep=False) & outlines["anlys_id"].notna()
+    merged = outlines[pieces].dissolve(["glac_id", "anlys_id"], aggfunc="first", as_index=False)
+    logger.info("merged %d pieces into %d outlines", pieces.sum(), len(merged))
+    whole = pd.concat([outlines[~pieces], merged[outlines.columns]], ignore_index=True)
+    order = whole.assign(
+        _src=pd.to_datetime(whole["src_date"].str.split("T").str[0]),
+        _anlys=pd.to_datetime(whole["anlys_time"].str.split("T").str[0], errors="coerce"),
+    ).sort_values(["_src", "_anlys", "anlys_id"], kind="stable", na_position="first")
+    latest = order.drop_duplicates("glac_id", keep="last")
+    return gpd.GeoDataFrame(latest[outlines.columns], crs=outlines.crs)
+
+
 def select_glaciers(inventory: pd.DataFrame) -> pd.DataFrame:
     """Narrow the inventory to recent, typical, regionally-specific glaciers.
 
-    Keeps outlines drawn after `MIN_OUTLINE_DATE`, drops `EXCLUDED_REGIONS`,
-    keeps areas strictly inside `AREA_RANGE_KM2`, then keeps the first outline
-    of any glacier GLIMS has outlined more than once.
+    Keeps outlines drawn after `MIN_OUTLINE_DATE` outside `EXCLUDED_REGIONS`,
+    and of those only glacier boundaries (``line_type == "glac_bound"``, not
+    lakes, debris cover or rock). Each glacier is represented by its latest
+    outline (`latest_outlines`), and kept if that outline's area is strictly
+    inside `AREA_RANGE_KM2`. An older outline never stands in for a latest one
+    outside the range.
     """
     selected = recent_regional_outlines(inventory)
+    selected = selected[selected["line_type"] == "glac_bound"]
+    logger.info("%d with a glacier boundary", selected["glac_id"].nunique())
+    latest = latest_outlines(selected)
     low, high = AREA_RANGE_KM2
-    selected = selected[selected["db_area"].between(low, high, inclusive="neither")]
-    logger.info("%d %s-%s km^2", selected["glac_id"].nunique(), low, high)
-    return selected.drop_duplicates("glac_id", keep="first").reset_index(drop=True)
+    latest = latest[latest["db_area"].between(low, high, inclusive="neither")]
+    logger.info("%d whose latest outline is %s-%s km^2", len(latest), low, high)
+    return latest.reset_index(drop=True)
 
 
 def bounding_box(geometry: BaseGeometry, scale: float = BBOX_SCALE) -> list[tuple[float, float]]:

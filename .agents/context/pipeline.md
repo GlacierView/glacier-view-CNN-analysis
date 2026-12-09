@@ -12,7 +12,8 @@ Data flows in one direction; each stage writes files that the next stage reads.
    download, retries failures and reports them, resumes per scene, and runs glaciers in parallel.
    The module docstring has the details. `layout="compact"` writes 8-band files instead of 19; every
    reader handles both (`bands.band_positions`).
-   The code today filters server-side on `CLOUD_COVER <= 10` and `IMAGE_QUALITY == 9`
+   The code today filters server-side on `CLOUD_COVER <= 5` (10 until 2026-12-08, so the September
+   2024 inference pull holds 5–10% scenes the SQL drops) and `IMAGE_QUALITY == 9`
    (`IMAGE_QUALITY_OLI` for L8/L9), but those filters were added for the September 2024 inference pull.
    The **training** pull (2023, ±50 days of `src_date`) ran without them: of its 313,766 scenes,
    200,324 have cloud cover > 10 (up to 100) and 18,122 have quality < 9 (L5/L7 only). Cloud and

@@ -104,9 +104,9 @@ DEM_IMAGE = "NASA/NASADEM_HGT/001"
 #: which NASADEM doesn't cover. Heights differ from NASADEM's by about a metre
 #: (different geoids), which the per-raster DEM stretch makes irrelevant.
 DEM_FALLBACK = "COPERNICUS/DEM/GLO30_2024_1"
-#: Scene-level filters applied server-side. The cloud cut-off matches the SQL's
-#: ``cloud_cover < 5`` (training and inference queries), so the per-scene pulls
-#: (notebooks 03 and 05) don't download scenes the SQL would drop. It was 10
+#: Scene-level filters applied server-side. The cloud cut-off matches the training
+#: query's ``cloud_cover <= 5``; the inference queries still use ``< 5``, so a
+#: scene at exactly 5 is pulled by notebook 05 and then dropped. It was 10
 #: until December 2026. Notebook 05b catalogues with its own, looser cut-off.
 MAX_CLOUD_COVER = 5
 REQUIRED_QUALITY = 9

@@ -51,7 +51,7 @@ from
                     eem.glims_id = glims_18k.glac_id
             )
         where
-             cloud_cover < 5
+             cloud_cover <= 5 -- same cut-off as the Earth Engine pull (earthengine.export.MAX_CLOUD_COVER)
              and src_date >= timestamp '1984-11-01' -- Landsat 5's blue band reads ~45% low before this (config.FIRST_VALID_DATE)
              and (image_quality = 9 or image_quality_oli = 9)
              and num_pixels > 50000

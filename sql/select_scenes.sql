@@ -33,7 +33,7 @@
 --          north, Jan-Apr south: on Trient, May and June scenes read high
 --          with lingering snow.
 --
--- Kept: image quality 9, nothing before 1984-11-01, no Canada (DEM coverage).
+-- Kept: image quality 9, nothing before 1984-11-01.
 --
 -- A glacier in the overlap of two WRS rows has two candidates per date with
 -- one file name; the one covering most of the box, then the least cloudy, is
@@ -71,5 +71,4 @@ where
     and season_month between $first_month and $last_month
     and coalesce(glacier_cloudy, box_cloudy) <= $max_glacier_cloudy
     and coalesce(glacier_valid, box_valid) >= $min_glacier_valid
-    and geog_area != 'Canada' -- excludes Ellesmere Island, too far north for NASADEM
 order by glims_id, date, file_name

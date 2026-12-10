@@ -12,7 +12,8 @@ Data flows in one direction; each stage writes files that the next stage reads.
    download, retries failures and reports them, resumes per scene, and runs glaciers in parallel.
    The module docstring has the details. `layout="compact"` writes 8-band files instead of 19; every
    reader handles both (`bands.band_positions`).
-   The code today filters server-side on `CLOUD_COVER <= 10` and `IMAGE_QUALITY == 9`
+   The code today filters server-side on `CLOUD_COVER <= 5` (10 until 2026-12-08, so the September
+   2024 inference pull holds 5–10% scenes the SQL drops) and `IMAGE_QUALITY == 9`
    (`IMAGE_QUALITY_OLI` for L8/L9), but those filters were added for the September 2024 inference pull.
    The **training** pull (2023, ±50 days of `src_date`) ran without them: of its 313,766 scenes,
    200,324 have cloud cover > 10 (up to 100) and 18,122 have quality < 9 (L5/L7 only). Cloud and
@@ -75,7 +76,7 @@ The old per-file filters date from the published pipeline and no longer fit the 
 52,059 such chips that passed everything else, and 2,073 of 2012's 2,337), though the current
 pipeline fills gaps from nearby dates; `no_data_pixel_count = 0` removed nothing; `cloud_cover < 5`
 judged the whole 185 km scene; `num_pixels > 50,000` measured the box, the same for every scene of a
-glacier. `select_scenes.sql` keeps image quality 9, 1984-11-01 on and no Canada, and replaces the
+glacier. `select_scenes.sql` keeps image quality 9 and 1984-11-01 on (no longer excluding Canada, since 2026-12-08), and replaces the
 rest (`selection.SELECT_DEFAULTS`): under 5% of the glacier's valid pixels flagged cloudy, at least
 70% of the glacier holding data, scene cloud under 50%, and July–October (January–April south)
 instead of May–October.

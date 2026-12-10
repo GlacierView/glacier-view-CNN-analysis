@@ -404,7 +404,6 @@ where cloud_cover < 5
   and num_pixels > 50000
   and no_data_pixel_count = 0
   and percentage_zero_pixels < 0.1
-  and geog_area != 'Canada'   -- excludes Ellesmere Island: too far north for DEM coverage
 ```
 
 plus a **summer-months** flag computed per hemisphere:
